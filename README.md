@@ -65,7 +65,7 @@ result: `ok`, `fail`, or `skipped`. Skipped is never shown as passed.
    pipx install neurokeeper
    ```
    Or run it once without installing: `uvx neurokeeper --list`. To track a tag straight from GitHub:
-   `pipx install git+https://github.com/Wombat164/neurokeeper@v0.12.0`.
+   `pipx install git+https://github.com/Wombat164/neurokeeper@v0.12.1`.
 2. Look before anything is written. `init` reports how many notes it can see; a wrong root would
    otherwise report clean forever:
    ```
@@ -98,12 +98,12 @@ The same engines back all three; there is one codebase and no fork.
 # .pre-commit-config.yaml in your vault repository
 repos:
   - repo: https://github.com/Wombat164/neurokeeper
-    rev: v0.12.0
+    rev: v0.12.1
     hooks: [{ id: neurokeeper-doctor }]
 ```
 ```yaml
 # a step in a GitHub workflow
-- uses: Wombat164/neurokeeper@v0.12.0
+- uses: Wombat164/neurokeeper@v0.12.1
   with: { vault-path: ".", engine: "doctor", strict: "false" }
 ```
 A run fails on broken `.canvas` or `.base` references and on engine errors; advisory and skipped engines

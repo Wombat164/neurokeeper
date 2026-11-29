@@ -77,8 +77,23 @@ def is_hook(path):
     return os.path.isfile(path) and os.path.basename(path) in HOOK_NAMES
 
 
+def delegates_to(path, hooks_path_cfg, name):
+    """True when the hook's only real line hands off to `<core.hooksPath>/<name>`: a deliberate fallback
+    dispatcher for clones where core.hooksPath is not set yet (issue #73). It never runs while hooksPath is
+    set, and removing it would leave fresh clones ungated, so it is not a shadowed hook."""
+    if not hooks_path_cfg:
+        return False
+    try:
+        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    except OSError:
+        return False
+    code = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
+    target = hooks_path_cfg.replace("\\", "/").rstrip("/") + "/" + name
+    return len(code) == 1 and target in code[0].replace("\\", "/")
+
+
 def audit(root):
-    findings = []
+    findings, info = [], []
     if not git(root, "rev-parse", "--is-inside-work-tree"):
         return None
 
@@ -100,6 +115,16 @@ def audit(root):
             if not is_hook(p):
                 continue
             live = os.path.join(effective_abs, name)
+            if delegates_to(p, hooks_path_cfg, name):
+                if os.path.isfile(live):
+                    info.append({"state": "fallback", "hook": name, "path": p,
+                                 "detail": f"fallback dispatcher: only runs when core.hooksPath is unset, and "
+                                           f"then runs {hooks_path_cfg}/{name}; keeps fresh clones gated"})
+                else:
+                    findings.append({"state": "fallback-broken", "hook": name, "path": p,
+                                     "detail": f"fallback dispatcher points at {hooks_path_cfg}/{name}, which "
+                                               "does not exist, so a fresh clone would run nothing"})
+                continue
             findings.append({
                 "state": "shadowed", "hook": name, "path": p,
                 "detail": ("this hook cannot run: core.hooksPath points at "
@@ -129,7 +154,7 @@ def audit(root):
                                            f"{hooks_path_cfg or 'unset'}, so they do not run here. "
                                            f"Wire with: git config core.hooksPath {cand}"})
     return {"root": root, "hooks_path_config": hooks_path_cfg or None,
-            "effective_hooks_dir": effective, "findings": findings}
+            "effective_hooks_dir": effective, "findings": findings, "info": info}
 
 
 def main():
@@ -151,6 +176,8 @@ def main():
     f = result["findings"]
     print(f"hooks-audit: effective hooks dir is {result['effective_hooks_dir']}"
           f" (core.hooksPath {result['hooks_path_config'] or 'unset'})")
+    for x in result.get("info", []):
+        print(f"  [{x['state']}] {x['hook']}: {x['detail']}")
     if not f:
         print("hooks-audit OK: every gate present here is one a clone would also get")
         return EXIT_OK
