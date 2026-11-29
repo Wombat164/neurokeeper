@@ -9,7 +9,7 @@
 # @forbidden:   n/a
 # @audit:       none
 # @status:      active
-# @doc:         docs/adr-0005-attribute-based-read-gate.md
+# @doc:         none (the attribute-based read-gate design is not published)
 """Personal data and secrets in free text: find it, and never quote it back.
 
 Detection vocabulary MAY be published; permission vocabulary never may. These are shapes - an email

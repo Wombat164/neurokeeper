@@ -21,6 +21,22 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 SCHEMA_PATH = REPO_ROOT / "config.example" / "frontmatter-schema.example.yaml"
 
+# A REAL VAULT'S CONFIG MUST NOT REACH A TEST. On a machine configured for a vault these are set
+# for the whole session (Claude Code exports them from settings.local.json), and they flowed into
+# every subprocess: external engines joined a clean temp vault's doctor run, a real register was
+# linted, a real memory dir was read. Measured 2026-09-30: four tests failed on the dev PC and only
+# there. A test that needs one of these sets it itself (monkeypatch / env=), after this runs.
+CALLER_CONFIG = ("NEUROKEEPER_ENGINE_PATH", "IDENTIFIER_REGISTER", "FRONTMATTER_SCHEMA",
+                 "VAULT_ROOT", "CLAUDE_MEMORY_DIR", "SPL_MODEL", "SKILL_REFS_DIRS",
+                 "CLAUDE_PROJECT_DIR")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_from_callers_vault(monkeypatch):
+    for k in CALLER_CONFIG:
+        monkeypatch.delenv(k, raising=False)
+
+
 # Make the importable helpers reachable for the in-process tests.
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))

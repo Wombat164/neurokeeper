@@ -53,6 +53,8 @@ determinism, in exchange for information a receipt carries better. It also sides
 trap: a unit that reports failed every night while the half that mattered succeeds throughout, at
 which point a permanently red signal is indistinguishable from a real one.
 
+**No DLP verdicts or permission vocabulary.** The engines detect shapes (an e-mail address, a card number, a marking) and report them; they never decide what may leave, who may read it, or how sensitive it is. That is policy, and policy belongs to the system that answers for it: a DLP gateway with its own recall targets, review and secrecy. A detector tuned here for precision, so that a hygiene report stays readable, would quietly open a hole in a gate that needs recall. Consumers may take detectors and synthetic test vectors from this project; nothing flows back, and no verdict vocabulary is added here (amendment 2026-11-29, after the overlap study with a DLP gateway).
+
 **No embedding or model-scored similarity in the core.** Where a task genuinely needs judgment, the
 deterministic part narrows the input and states what it narrowed, and the judgment happens behind a
 gate with the evidence attached. The core stays reproducible.

@@ -77,6 +77,37 @@ def changed_since(ref, vault):
             if p.strip().endswith(".md")]
 
 
+# Files that exist in a collection but can never be the right end of a suggested link. Override
+# with VAULT_UNLINKABLE (comma-separated: bare basenames, or path prefixes ending in "/").
+_UNLINKABLE = tuple(z.strip() for z in (
+    os.environ.get("VAULT_UNLINKABLE")
+    or "CLAUDE.md,README.md,MEMORY.md,AGENTS.md,09 - Templates/,templates/").split(",") if z.strip())
+
+
+def _unlinkable(note_id, idx):
+    """True for a candidate that is not a note, so suggesting a link to it is always wrong.
+
+    Measured on a real collection: 30% of candidates (24 of 80) were repo config, note TEMPLATES, or
+    an unprocessed import dump, and the three most-offered targets in the whole run were a template,
+    CLAUDE.md, and a raw dump literally named content.md. They rank because they are long, generic
+    and share vocabulary with everything, which is the same reason they are never the right answer.
+
+    One of them is worse than noise: a collection whose policy forbids referencing its own tooling
+    from content would have this engine recommending exactly that, note after note. A suggestion
+    that cannot be accepted costs a reader the same attention as one that can.
+    """
+    rel = str(note_id).replace(os.sep, "/")
+    base = rel.rsplit("/", 1)[-1]
+    for z in _UNLINKABLE:
+        z = z.replace(os.sep, "/")
+        if z.endswith("/"):
+            if rel.startswith(z) or ("/" + z) in ("/" + rel):
+                return True
+        elif base == z:
+            return True
+    return False
+
+
 def linked_ids(card, idx):
     """Note ids the target already links to, resolved from raw link text.
 
@@ -197,7 +228,8 @@ def main(argv=None):
         # against itself), then anything already connected in EITHER direction.
         already = {card["note"]} | linked_ids(card, idx) | inbound_ids(card["note"], card, idx)
         gaps = [cand for cand in verdict["candidates"]
-                if cand["note"] not in already and cand["score"] >= floor][:args.top]
+                if cand["note"] not in already and cand["score"] >= floor
+                and not _unlinkable(cand["note"], idx)][:args.top]
 
         results.append({
             "note": rel,

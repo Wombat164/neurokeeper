@@ -50,3 +50,25 @@ def test_inventory_json_keys_stable(mini_vault, run_engine):
     top = d["tags"]["top_30"]
     assert "project" in top        # inline tag counted
     assert "ignored" not in top    # fenced inline tag NOT counted (code-fence strip)
+
+
+def test_lint_sphere_exempt_note_types(tmp_path, run_engine):
+    """`exempt_note_types` on an axis: a missing sphere on a daily note is by design, not a finding;
+    a missing sphere on an ordinary note still is, and a present value is still validated."""
+    import os
+    schema = tmp_path / "schema.yaml"
+    schema.write_text(
+        "axes:\n"
+        "  note_type:\n    values: [note, daily]\n"
+        "  sphere:\n    values: [personal]\n    recommended: true\n    exempt_note_types: [daily]\n"
+        "state:\n  status:\n    values: [active]\n", encoding="utf-8")
+    vault = tmp_path / "v"; vault.mkdir()
+    (vault / "day.md").write_text("---\nnote_type: daily\nstatus: active\n---\n# d\n", encoding="utf-8")
+    (vault / "note.md").write_text("---\nnote_type: note\nstatus: active\n---\n# n\n", encoding="utf-8")
+    (vault / "bad.md").write_text("---\nnote_type: daily\nsphere: work\nstatus: active\n---\n# b\n", encoding="utf-8")
+    env = dict(os.environ, VAULT_ROOT=str(vault), FRONTMATTER_SCHEMA=str(schema))
+    r = run_engine(LINT, "--json", env=env)
+    assert r.returncode == 0, r.stderr
+    res = json.loads(r.stdout)
+    assert res["files"]["missing_sphere"] == ["note.md"]
+    assert "work" in res["offvocab"]["sphere"]

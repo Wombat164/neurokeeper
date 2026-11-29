@@ -1,0 +1,18 @@
+# Planted fault for vault-graph. Two pairs, deliberately.
+#
+# The healthy pair proves the measure DISCRIMINATES rather than simply refusing everything; a canary
+# set in which every pair is faulty cannot tell those two states apart, which is the same argument
+# the engine makes about its own UNPROVEN case.
+related_pairs:
+  - a: "alpha.md"
+    b: "beta.md"
+    at_least: 0.5
+
+  # THE FAULT: two notes with no inbound links at all, declared related. The engine must return
+  # `unlinked` and refuse, naming the pair. A build that scored this 0.0 and passed would be the
+  # silent-zero failure the refusal verdicts exist to prevent.
+  - a: "gamma.md"
+    b: "delta.md"
+    at_least: 0.5
+
+unrelated_pairs: []

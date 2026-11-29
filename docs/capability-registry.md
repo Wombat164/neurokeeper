@@ -41,7 +41,6 @@ Classified: **29** · Unclassified backlog: **7**. Add a header (pattern doc sec
 - `scripts/_engine_path.py`
 - `scripts/_scope.py`
 - `scripts/egress-gate.py`
-- `scripts/flip-to-public.py`
 - `skills/egress-gate/SKILL.md`
 - `skills/memory-audit/SKILL.md`
 

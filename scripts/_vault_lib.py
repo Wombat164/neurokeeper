@@ -23,7 +23,12 @@ by every engine.
 """
 import os, re, sys
 
-VAULT = os.environ.get("VAULT_ROOT") or os.getcwd()
+import _env
+
+# `or os.getcwd()` only ever caught the empty case. An unexpanded `${VAULT_ROOT}` and a path left
+# behind by a moved checkout are both truthy, so the fallback never fired and the engines either
+# scanned a directory that cannot exist or, worse, quietly scanned the wrong tree. See issue #51.
+VAULT = _env.env_path("VAULT_ROOT") or os.getcwd()
 SCAN_EXCLUDE = tuple(x for x in (os.environ.get("VAULT_SCAN_EXCLUDE")
                                  or ".obsidian,.claude,.git,.trash").split(",") if x)
 

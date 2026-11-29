@@ -73,6 +73,42 @@ multi-metric score) and an evidence-backed consolidation proposal.
 
 ---
 
+## Verify that compacting an index lost no pointers
+
+**Goal:** rewrite a memory index (or any link-table file) smaller, and prove mechanically that every
+link target survived the rewrite. Read-only; it compares two files and writes nothing.
+
+Compacting an index is two operations wearing one edit. Which hook text survives is **editorial**,
+and no engine should arbitrate it. Whether a link target survived is **not a judgement**: a lost
+target removes a note from reach while the file gets *smaller*, which reads as progress. This
+recipe splits the two, so you rewrite freely and let the engine check the half that is mechanical.
+
+1. Keep the pre-compaction version. Any copy works; with git it is already there:
+   ```bash
+   git show HEAD:MEMORY.md > /tmp/MEMORY.before.md
+   ```
+2. Rewrite the index as aggressively as you like: shorten hooks, merge phrasing, reorder entries.
+   Do not delete or demote entries yet - that is a separate, deliberate act.
+3. Compare:
+   ```bash
+   neurokeeper memory-consolidate --verify-links /tmp/MEMORY.before.md MEMORY.md
+   # verify-links OK: all 186 link targets preserved, 2140 bytes saved
+   ```
+   Exit `1` names each lost target (`--json` for the machine-readable shape). Duplicates count:
+   a target listed twice and kept once has lost a pointer. Added links are reported and do not
+   fail. No memory store or env var is needed - it is a pure two-file comparison.
+4. If it fails on a target you removed **on purpose**, that is the tool doing its job: deletion is
+   an editorial act, so make it visibly separate (its own commit, or a line in the compaction note)
+   rather than letting it ride along inside a "compression".
+
+> [!warning] It sees inline `[text](target)` links only
+> Reference-style links (`[text][ref]`) and `[[wikilinks]]` are invisible to this check, and links
+> inside fenced code blocks are counted. The output names the link count it worked from: if it says
+> `all 0 link targets preserved`, your index is written in a shape the check cannot vouch for, and
+> the OK is vacuous. Full scope notes: [Reference](../reference/).
+
+---
+
 ## Lint or reconcile frontmatter
 
 **Goal:** validate your notes' frontmatter against your schema-as-code, then optionally reconcile
@@ -352,7 +388,7 @@ existing markdown ecosystem instead of duplicating it.
    ```yaml
    repos:
      - repo: https://github.com/Wombat164/neurokeeper
-       rev: v0.11.2
+       rev: v0.12.0
        hooks: [{ id: neurokeeper-doctor }]   # or: neurokeeper-ref-audit
    ```
    pre-commit installs the package in an isolated venv and runs the CLI against the repo root.
@@ -362,7 +398,7 @@ existing markdown ecosystem instead of duplicating it.
    - uses: actions/checkout@v4
    - uses: DavidAnson/markdownlint-cli2-action@v16    # markdown style (not neurokeeper's job)
    - uses: lycheeverse/lychee-action@v2               # external link existence (not neurokeeper's job)
-   - uses: Wombat164/neurokeeper@v0.11.2            # broken wikilinks/.canvas/.base, orphans, health
+   - uses: Wombat164/neurokeeper@v0.12.0            # broken wikilinks/.canvas/.base, orphans, health
      with: { vault-path: ".", engine: "doctor", strict: "false" }
    ```
 3. Understand what fails it. The exit code follows the doctor contract: broken `.canvas`/`.base` refs or an

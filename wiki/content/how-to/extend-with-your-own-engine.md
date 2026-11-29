@@ -149,9 +149,19 @@ from neurokeeper.lib import (
     in_forbidden_zone,   # honours VAULT_FORBIDDEN_ZONES
     force_utf8_stdout,   # cross-platform UTF-8 stdout/stderr
     Finding, to_sarif,   # the Findings IR + its SARIF renderer
+    parse_denylist,      # one parse for a denylist file: entries as dicts, comments and examples handled
+    compile_denylist,    # the same, as [(compiled, source)] -- the shape an enforcing gate wants
+    dead_patterns,       # entries that do not match their own declared example, or do not compile
     VAULT,               # the resolved collection root
 )
 ```
+
+If you are writing a tool that ENFORCES a denylist, use `compile_denylist` rather than splitting the
+file yourself. Those three exist because a consumer did split it itself: its parser did not strip the
+trailing `# example:` comment the format requires, so annotating the list compiled the comment into
+every pattern and the gate silently stopped matching anything, while the auditing engine reported all
+142 entries live. A denylist is read by the tool that enforces it and the tool that checks it, and
+when those two parse differently the failure is invisible in exactly one direction.
 
 That list is the stability promise: names and signatures in `neurokeeper.lib` change only with a
 version bump and a changelog entry, because external engines are now consumers of them.

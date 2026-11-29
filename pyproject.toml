@@ -13,7 +13,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "neurokeeper"
-version = "0.11.2"
+version = "0.12.0"
 description = "Knowledge, kept kempt. Portable-core harness for agentic coding/knowledge work: deterministic engines + prompt templates + thin adapters."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -29,8 +29,25 @@ classifiers = [
 ]
 dependencies = ["pyyaml>=6.0"]
 
+# The core stays at one dependency on purpose. Everything an ingestion engine
+# needs in order to READ A FORMAT is an extra, so a plain install stays small and
+# a machine that must parse .msg has to say so.
+#
+# These are not decoration. The engines degrade politely when a format library is
+# absent: a PDF's markings go unread, an .xls reports as a loss rather than a
+# document. That is right at the point of failure and wrong as a standing
+# condition, because a silent degradation is indistinguishable from a clean
+# result. Until 2026-08-21 this list existed only as scattered `except ImportError`
+# branches, and a work PC ran for months missing nine of them; it surfaced
+# only by working backwards from five test failures. `neurokeeper env-doctor`
+# checks exactly these groups and its MANIFEST must not drift from them.
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.6"]
+office = ["python-docx>=1.1", "openpyxl>=3.1", "python-pptx>=1.0", "xlrd>=2.0", "lxml>=5.0", "olefile>=0.47"]
+pdf = ["PyMuPDF>=1.24", "Pillow>=10.0"]
+mail = ["extract-msg>=0.48", "beautifulsoup4>=4.12", "dateparser>=1.2", "quotequail>=0.5", "markitdown>=0.1", "magika>=0.6"]
+ingest = ["neurokeeper[office,pdf,mail]"]
+all = ["neurokeeper[ingest,dev]"]
 
 [project.scripts]
 neurokeeper = "neurokeeper.cli:main"
