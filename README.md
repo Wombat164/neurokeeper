@@ -7,27 +7,24 @@
 
 <p align="center">
   <b>Knowledge, kept kempt.</b><br>
-  Deterministic hygiene engines for your notes vault and agent memory. One portable core, run as a
-  Claude Code plugin, a standalone CLI, or a CI gate. One codebase, no fork.
+  Checks for a Markdown notes vault and an agent's memory: broken links, drifting tags, frontmatter
+  that no longer fits its schema, and gates that quietly stopped running. Deterministic, local, and
+  honest about what it did not check.
 </p>
 
 <p align="center">
   <a href="https://github.com/Wombat164/neurokeeper/actions/workflows/test.yml"><img src="https://github.com/Wombat164/neurokeeper/actions/workflows/test.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/Wombat164/neurokeeper/actions/workflows/example-vault.yml"><img src="https://github.com/Wombat164/neurokeeper/actions/workflows/example-vault.yml/badge.svg" alt="example-vault"></a>
-  <a href="https://github.com/Wombat164/neurokeeper/releases"><img src="https://img.shields.io/github/v/release/Wombat164/neurokeeper" alt="release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Wombat164/neurokeeper" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/python-3.9%2B-7C8899" alt="Python 3.9+">
-  <a href="https://wombat164.github.io/neurokeeper/"><img src="https://img.shields.io/badge/docs-wombat164.github.io-blue" alt="docs"></a>
-  <a href="SECURITY.md"><img src="https://img.shields.io/badge/read-SECURITY.md-FFB000" alt="read SECURITY.md"></a>
+  <a href="https://github.com/Wombat164/neurokeeper/releases"><img src="https://img.shields.io/github/v/release/Wombat164/neurokeeper?color=10B981" alt="latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Wombat164/neurokeeper?color=334155" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/python-3.9%2B-334155" alt="Python 3.9 or newer">
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> &middot;
-  <a href="#the-shape-of-a-capability">How it works</a> &middot;
-  <a href="#vault-taxonomy-engine-suite-l1a">Engines</a> &middot;
-  <a href="#gate-a-vault-in-ci-pre-commit--github-action">CI gate</a> &middot;
-  <a href="examples/">Examples</a> &middot;
-  <a href="https://wombat164.github.io/neurokeeper/">Docs site</a> &middot;
+  <a href="#try-it">Try it</a> &middot;
+  <a href="#what-it-catches">What it catches</a> &middot;
+  <a href="#the-engines">Engines</a> &middot;
+  <a href="#run-it-in-ci">CI gate</a> &middot;
+  <a href="https://wombat164.github.io/neurokeeper/">Docs</a> &middot;
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -38,180 +35,201 @@
   </picture>
 </p>
 
----
+An inherited vault never starts clean. neurokeeper reports what is wrong today, lets you accept that as a
+baseline, and from then on tells you only what changed. Every engine runs offline, gives the same answer
+for the same input, and never edits a note unless you ask it to.
 
-A **portable-core** harness for agentic coding/knowledge work. The load-bearing logic lives in
-harness-agnostic **engines** (deterministic scripts) + **prompt templates** + **versioned contracts**;
-a thin **adapter** binds them to a specific runtime. The Claude Code plugin is *one* adapter: the same
-core works from an MCP server, a plain CLI, or any other LLM harness.
+## What it catches
 
-> Status: **0.12.0 (alpha).** Licensed **MIT** (see [`LICENSE`](LICENSE)).
+| You notice | Engine |
+|---|---|
+| Links that point at notes which were renamed or never existed | `ref-audit` |
+| Notes nothing links to, and notes that link nowhere | `ref-audit` |
+| `#project`, `#projects` and `#Project` all in use | `tag-reconcile` |
+| Frontmatter with values your schema does not allow, or fields it has never heard of | `frontmatter-lint` |
+| A note you just wrote that existing notes should already link to | `semantic-gaps` |
+| An email or ticket that the vault already has a note about | `correlate` |
+| An agent memory index that grew past what the agent actually loads | `memory-consolidate` |
+| A pre-commit hook that looks installed but can never run | `hooks-audit` |
+| A gate or pattern that reports "clean" because it no longer fires at all | `gate-liveness`, `pattern-liveness` |
+| A skill that tells an agent to use a script that is not there | `skill-refs-lint` |
+| A missing optional library that turns a check into a silent empty result | `env-doctor` |
 
-## Why
-"Skills" (and plugins, hooks) are runtime-specific and not portable. Putting the real logic in **engines
-+ prompts** makes a capability reusable across runtimes, vendor-neutral, and safe to open-source - and it
-lets you point the same engine at a self-hosted open model to save tokens. See
-[`docs/pattern-portable-core-and-adapters.md`](docs/pattern-portable-core-and-adapters.md) (the keystone).
+`neurokeeper doctor` runs every engine that applies and gives one report with an honest three-state
+result: `ok`, `fail`, or `skipped`. Skipped is never shown as passed.
 
-## The shape of a capability
-```
-portable core (this repo)                      adapters (bind the core to a runtime)
-  scripts/<engine>.py   deterministic, --json    .claude-plugin + skills/  -> Claude Code
-  prompts/<engine>.md   harness-neutral judgment  (future) mcp/            -> MCP server
-  (contract = the engine's --json/CLI)            scripts run directly     -> plain CLI / CI / any LLM
-```
-Each engine carries a metadata header (`@capability/@compute/@effect/@portability/...`);
-`scripts/registry-generate.py` scans those and emits a registry (anti-rot, never hand-maintained).
+## Try it
 
-## Layout
-- `scripts/` - portable engines (deterministic). `_vault_guard.py` is a shared safety preflight.
-- `prompts/` - harness-neutral judgment templates.
-- `skills/` - Claude Code adapter skills (thin; defer logic to engine+prompt).
-- `hooks/hooks.json` - Claude Code hooks (e.g. SessionStart memory-health).
-- `.claude-plugin/plugin.json` - the Claude Code plugin manifest.
-- `config.example/` - example consumer config (L2). **This repo ships schemas + examples only - never
-  real config or content.** Consumers supply their own private config + content.
-- `docs/` - the pattern doc + decisions.
-- `tools.lock` - runtime tool deps (classified headless / gui / manual).
+1. Install the command-line tool (Python 3.9 or newer):
+   ```
+   pipx install git+https://github.com/Wombat164/neurokeeper@v0.12.0
+   ```
+   Or run it once without installing: `uvx --from git+https://github.com/Wombat164/neurokeeper@v0.12.0 neurokeeper --list`.
+2. Look before anything is written. `init` reports how many notes it can see; a wrong root would
+   otherwise report clean forever:
+   ```
+   neurokeeper init --collection /path/to/notes --dry-run
+   ```
+3. Write the config (never your notes) and run the full check:
+   ```
+   neurokeeper init --collection /path/to/notes
+   neurokeeper doctor
+   ```
 
-## Install
+Inheriting a messy vault? Run `neurokeeper ref-audit --write-baseline` once; later runs show only new
+findings, as in the terminal above.
 
-**As a Claude Code plugin** (engines + skills + hooks; `bin/neurokeeper` on PATH):
+## Three ways to run it
+
+The same engines back all three; there is one codebase and no fork.
+
+**Claude Code plugin** (engines, skills and hooks):
 ```
 /plugin marketplace add https://github.com/Wombat164/neurokeeper
 /plugin install neurokeeper
 ```
 
-**As a standalone CLI** (the engines, runnable anywhere / in CI - no Claude Code needed):
-```
-pipx install neurokeeper                                    # from PyPI
-uvx neurokeeper --list                                      # zero-install one-shot (uv)
-pipx install git+https://github.com/Wombat164/neurokeeper   # or track main from GitHub
-pip install -e ".[dev]"                                     # or from a checkout (editable, with test/lint deps)
-```
-Then point it at a collection:
-```
-neurokeeper init --collection /path/to/notes --dry-run   # look first: writes nothing
-neurokeeper init --collection /path/to/notes             # writes CONFIG, never content
-```
-`init` states the note count it can see **before** writing anything (check it - a wrong root reports
-clean forever), can derive a frontmatter schema from the vocabulary you already use, and ends by
-running `doctor --check` in front of you instead of claiming success. Or drive the engines directly:
-```
-neurokeeper <engine> [args]     # e.g.  neurokeeper taxonomy-inventory --json
-neurokeeper --list              # list engines
-```
-Either way, set `CLAUDE_MEMORY_DIR` (and optional `VAULT_*`) per `config.example/`. The same engines back
-all three faces (plugin / CLI / direct `python scripts/<engine>.py`) - one codebase, no fork.
+**Command line**, anywhere Python runs: `neurokeeper <engine> [args]`, for example
+`neurokeeper taxonomy-inventory --json`; `neurokeeper --list` shows every engine.
 
-## Bring your own engine
-The core deliberately refuses domain-specific content, which would leave "get it merged upstream" as the
-only route for a check that encodes *your* vocabulary, your org's fields, or your team's policy. So it
-isn't the only route. Point `NEUROKEEPER_ENGINE_PATH` at a directory in **your** repository and your
-engine is a first-class command, sharing the dispatcher, the stable helper surface (`neurokeeper.lib`,
-so nobody re-implements the frontmatter parse, the deterministic frontmatter *writer*, or the atomic
-write), the exit contract, and - if it opts in with a `@doctor:` header - the aggregate health roll-up.
-```bash
-export NEUROKEEPER_ENGINE_PATH="/path/to/your-repo/engines"
-neurokeeper acme-owner-audit --check      # your engine, your repo, your release cycle
-```
-A name colliding with a built-in is refused rather than silently preferred either way, and a directory
-on the list that does not exist is a hard error: reporting your engines as *absent* when they are merely
-*misconfigured* is the failure this tool exists to not commit.
-Full contract, worked example, and the decide-where-it-belongs test:
-[Extend with your own engine](https://wombat164.github.io/neurokeeper/how-to/extend-with-your-own-engine).
-
-## First capability: `memory-audit`
-A file-based-memory health check + consolidation: deterministic engine
-(`scripts/memory-consolidate.py` - 5-metric score, orphans, broken-links, importance curve,
-`--check`/`--terse`/`--json`) + judgment prompt (`prompts/memory-audit.md`) + the `memory-audit` skill
-(the Claude Code adapter). The reference shape every other capability copies.
-
-## Vault taxonomy engine suite (L1a)
-Deterministic, link-aware, Obsidian-guarded engines for Obsidian-vault KOS hygiene (proven on a ~1,400-note
-vault). All read `VAULT_ROOT` + config from the environment (see `config.example/`); dry-run/report by
-default, mutating only with `--apply` behind the Obsidian-running guard; git is the audit.
-
-- `vault-taxonomy-inventory.py` - naming/tags/frontmatter inventory (read-only)
-- `vault-correlate.py` - correlate external items (a mail, a ticket, a transcript) against vault notes: IDF-weighted scoring over codes / titles / aliases / people / tags, with an anchor floor and an evidence trail (read-only; JSON in, JSON out)
-- `vault-ref-audit.py` - reference-integrity audit: broken links / orphans / dead-ends / broken `.canvas`+`.base` refs / orphan media / name-stem collisions (read-only; `--check`/`--strict`)
-- `vault-doctor.py` - aggregate health: runs every applicable engine, one report + an honest tri-state roll-up (`ok`/`fail`/`skipped`); `--check`/`--strict` (see [ADR-0002](docs/adr-0002-doctor-exit-semantics.md))
-- `vault-frontmatter-lint.py` - validate notes against the schema (off-vocab / missing-axes / unknown-fields); `--check`
-- `vault-frontmatter-fix.py` - apply the schema reconciliation maps (status/maturity/horizon; surgical line-edits)
-- `vault-set-note-type.py` - additive `note_type` from a folder-derive map
-- `vault-tag-reconcile.py` - detect morphological tag-merge groups (apply via Tag Wrangler)
-- `vault-name-reconcile.py` - de-dash + kebab filenames, link-aware rename
-- `selftest.py` - negative control for the detectors: each engine must find every defect planted in its own known-bad fixture, and must NOT fire on the clean notes beside them (read-only)
-- `hooks-audit.py` - finds gates that look installed and do not run: untracked, shadowed by `core.hooksPath`, shipped but unwired, or pointed at a directory that is not there (read-only)
-- `custody-audit.py` - durability rather than content: is each declared artifact tracked or deliberately ignored, is the encrypted counterpart current and committed, is `HEAD` on a remote, is this the canonical working copy (read-only)
-- `register-lint.py` - does this collection use its own identifiers correctly: wrong-category, alias, compound, unknown, weighted by each register entry's provenance (read-only)
-- `path-audit.py` - what still points at a location this project has left: broken worktrees, editable installs, dangling links, a hooksPath naming nothing (read-only)
-- `denylist-audit.py` - audits the term list a scanning gate enforces: partially-listed families, and entries that no longer match anything (read-only)
-- `vendor-audit.py` - reports when an upstream file MOVES under a copy kept vendored on purpose, never that the two differ (read-only)
-- `_vault_lib.py` - shared core (walk / frontmatter / folder-suffix / kebab); `_vault_guard.py` - Obsidian-running guard
-
-Schema-as-code lives in your config; `config.example/frontmatter-schema.example.yaml` is a worked example.
-
-## Gate a vault in CI (pre-commit + GitHub Action)
-The same engines run as a commit/CI gate. neurokeeper ships a `.pre-commit-hooks.yaml` and a composite
-`action.yml`; both run the **vault-graph-aware** checks it uniquely owns and **compose with** the ecosystem
-(markdownlint / lychee / check-jsonschema) for the commoditized ones.
+<a id="run-it-in-ci"></a>**CI gate**, as a pre-commit hook or a GitHub Action:
 ```yaml
-# .pre-commit-config.yaml (in your vault repo)
+# .pre-commit-config.yaml in your vault repository
 repos:
   - repo: https://github.com/Wombat164/neurokeeper
     rev: v0.12.0
     hooks: [{ id: neurokeeper-doctor }]
 ```
 ```yaml
-# a GitHub workflow step
+# a step in a GitHub workflow
 - uses: Wombat164/neurokeeper@v0.12.0
   with: { vault-path: ".", engine: "doctor", strict: "false" }
 ```
-Exit semantics follow [ADR-0002](docs/adr-0002-doctor-exit-semantics.md) (fails on broken `.canvas`/`.base`
-refs or engine errors; advisory + skipped engines never fail). Full guide + the example vault:
-[`docs/ci-adapters.md`](docs/ci-adapters.md) / [`examples/vault/`](examples/vault).
+A run fails on broken `.canvas` or `.base` references and on engine errors; advisory and skipped engines
+never fail it ([ADR-0002](docs/adr-0002-doctor-exit-semantics.md)). Guide and a worked example vault:
+[`docs/ci-adapters.md`](docs/ci-adapters.md), [`examples/vault/`](examples/vault).
 
-## Fresh-machine reinstall (resilience) - Linux + macOS + Windows, co-equal
-`bootstrap/` rebuilds the whole multi-env setup on a clean **Linux, macOS, or Windows** box (the engines are
-cross-platform Python; only the bootstrap kit is OS-specific):
-- `tools-manifest.md` - toolchain catalog with **per-OS** install source (Linux apt/dnf/brew + Windows winget) + class
-- `bootstrap.sh` (Linux/macOS) **/** `bootstrap.ps1` (Windows) - idempotent installers: headless toolchain + Claude Code + clone repos from your `repos.txt`
-- `RUNBOOK.md` - end-to-end procedure (both OSes) incl. auth, memory restore, Obsidian + plugins, plugin install + a from-zero VM/container test
-- `repos.example.txt` - template for your private repo list (`repos.txt` is gitignored)
+## The engines
 
-Quickstart - Linux: `bash bootstrap/bootstrap.sh bootstrap/repos.txt ~/Projects` / Windows:
-`pwsh -File bootstrap/bootstrap.ps1 -Root ~/Projects` - then follow `RUNBOOK.md`.
+Everything is read-only and reports by default. Engines that change files do so only with `--apply`, refuse
+while Obsidian has the vault open, and leave git as the audit trail.
 
-## Two-lane model handoff (optional, token-saving)
+**Links and structure**
+- `ref-audit`: broken links, orphans, dead ends, broken `.canvas` and `.base` references, orphan media,
+  notes whose names collide.
+- `graph`: the link graph as data, with relatedness derived from the links people actually wrote.
+- `semantic-gaps`: which existing notes should link to the one you just wrote.
+- `correlate`: does the vault already know about this mail, ticket or transcript? Scored, with the
+  evidence shown.
 
-Keep hard agentic work on your normal Claude lane; route mechanical, high-volume work (commit messages,
-summaries, extraction, classification, formatting) to a **self-hosted** open model via the `claude-cheap`
-wrapper, so cheap work costs ~nothing. It points `ANTHROPIC_BASE_URL` at *your* `/v1/messages`-compatible
-endpoint **for that invocation only** - your default `claude` is untouched.
+**Names, tags and frontmatter**
+- `taxonomy-inventory`: what names, tags and frontmatter values are in use.
+- `tag-reconcile`: tag families that should be one tag (you apply the merge, for example with Tag Wrangler).
+- `frontmatter-lint` and `frontmatter-fix`: check notes against your schema; apply reviewed fixes.
+- `set-note-type`: add a `note_type` derived from the folder.
+- `name-reconcile`: kebab-case file names with every link updated.
+- `register-lint`: identifiers used in the wrong category, as an alias, or unknown to your register.
+
+**Agent memory**
+- `memory-consolidate`: health of a file-based memory store: a score, orphans, broken links, the index size
+  the agent really loads, and `--verify-links` to prove a compaction lost nothing.
+
+**Checks that check themselves**
+- `doctor`: runs everything applicable; one report, one honest roll-up.
+- `selftest`: each engine must find every defect planted in its own bad fixture, and nothing in the clean one.
+- `gate-liveness` and `pattern-liveness`: every gate must refuse a planted fault and every pattern must
+  match a planted token; one that never fires is reported dead, not clean.
+- `hooks-audit`: hooks that look installed and cannot run.
+- `skill-refs-lint`: paths in skills and commands that no longer exist.
+- `env-doctor` and `obsidian-preflight`: missing optional libraries; whether Obsidian is running, and what to
+  run instead of a CLI call that would stall.
+
+**Keeping things where they belong**
+- `egress-gate` and `denylist-audit`: block listed terms at the moment content would leave the machine, and
+  audit the list itself.
+- `custody-audit`, `path-audit`, `vendor-audit`: is each declared file tracked and on a remote; what still
+  points at a location you left; when an upstream file moves under a copy you keep on purpose.
+
+Schema as code lives in your own config; [`config.example/`](config.example/) has a worked example.
+
+## Bring your own engine
+
+The core refuses domain-specific content, so a check that encodes your vocabulary or your team's policy
+belongs in your repository, not here. Point `NEUROKEEPER_ENGINE_PATH` at it and your engine becomes a
+first-class command, with the same dispatcher, the stable helpers in `neurokeeper.lib` (frontmatter
+parsing and writing, atomic writes), the same exit contract, and an optional place in the `doctor` roll-up.
+```bash
+export NEUROKEEPER_ENGINE_PATH="/path/to/your-repo/engines"
+neurokeeper acme-owner-audit --check      # your engine, your repository, your release cycle
 ```
-claude-cheap -p "write a conventional-commit message for the staged diff"
-```
-Config via `config.example/cheap-lane.env.example`. The design, the **billing trap** to avoid (a credentialed
-gateway flips you off your subscription onto per-token), the task-class whitelist, the serving recipes
-(vLLM-native / LiteLLM / claude-code-router), the **data-egress/sovereignty** warning, and a
-measure-before-you-trust plan are in [`docs/two-lane-model-handoff.md`](docs/two-lane-model-handoff.md).
+A name that collides with a built-in is refused, and a configured directory that does not exist is an
+error: reporting your engines as absent when they are only misconfigured is the failure this tool exists to
+avoid. Contract and worked example:
+[Extend with your own engine](https://wombat164.github.io/neurokeeper/how-to/extend-with-your-own-engine).
+
+## How it is built
+
+The logic lives in deterministic **engines** (`scripts/`, each with a `--json` contract) and
+harness-neutral **prompt templates** (`prompts/`). A thin **adapter** binds them to a runtime: the Claude
+Code plugin is one adapter; the plain CLI and CI are others. That is why one codebase serves all three, and
+why the same engine can run beside a self-hosted model to save tokens. The keystone:
+[`docs/pattern-portable-core-and-adapters.md`](docs/pattern-portable-core-and-adapters.md).
+
+<details>
+<summary>Repository layout</summary>
+
+- `scripts/`: the engines; `_vault_lib.py` is the shared core, `_vault_guard.py` the Obsidian-running guard.
+- `prompts/`: judgment templates. `skills/`: Claude Code adapter skills (thin, they defer to engines).
+- `hooks/hooks.json`: Claude Code hooks. `.claude-plugin/plugin.json`: the plugin manifest.
+- `config.example/`: example consumer config. This repository ships schemas and examples only, never real
+  config or content.
+- `docs/`: the pattern, decisions (ADRs), roadmap. `tools.lock`: runtime tool dependencies.
+
+Each engine carries a metadata header (`@capability`, `@effect`, `@portability`, ...);
+`scripts/registry-generate.py` builds the capability registry from them, so it is never hand-maintained.
+</details>
+
+<details>
+<summary>Rebuild a whole machine (Linux, macOS, Windows)</summary>
+
+`bootstrap/` rebuilds a multi-environment setup on a clean box: `tools-manifest.md` (per-OS install
+sources), `bootstrap.sh` and `bootstrap.ps1` (idempotent installers; on Windows, the Everything file index is
+opt-in with `-WithEverything`), `RUNBOOK.md` (auth, memory restore, Obsidian, a from-zero test) and
+`repos.example.txt` (your private repo list stays gitignored).
+
+Linux or macOS: `bash bootstrap/bootstrap.sh bootstrap/repos.txt ~/Projects`. Windows:
+`pwsh -File bootstrap/bootstrap.ps1 -Root ~/Projects`. Then follow `RUNBOOK.md`.
+</details>
+
+<details>
+<summary>Route cheap work to a self-hosted model (optional)</summary>
+
+The `claude-cheap` wrapper sends mechanical, high-volume work (commit messages, summaries, extraction) to
+your own `/v1/messages`-compatible endpoint for that one invocation; your default `claude` is untouched.
+The billing trap to avoid, the task whitelist, serving recipes and the data-egress warning are in
+[`docs/two-lane-model-handoff.md`](docs/two-lane-model-handoff.md).
+</details>
 
 ## Related projects
 
-neurokeeper builds on a healthy ecosystem; if it doesn't fit, one of these might:
-- **[claude-mnemo](https://github.com/jojoprison/claude-mnemo)** - Claude Code plugin: Obsidian-vault memory + a lean `MEMORY.md` index + a `/health` audit (the closest neighbour on the memory side).
-- **[claude-memory-health](https://github.com/alexknowshtml/claude-memory-health)** / **[claude-memory-compiler](https://github.com/coleam00/claude-memory-compiler)** - markdown-memory audit + consolidation.
-- **[obsidian-mcp-server](https://github.com/cyanheads/obsidian-mcp-server)** - MCP tools for Obsidian (tag / frontmatter primitives).
-- **Native Obsidian plugins** - [Tag Wrangler](https://github.com/pjeby/tag-wrangler), [Linter](https://github.com/platers/obsidian-linter), Smart Rename - the GUI "apply" layer this project deliberately defers to (the engines **detect + propose**; these **apply**).
+If neurokeeper does not fit, one of these might:
+- [claude-mnemo](https://github.com/jojoprison/claude-mnemo): Obsidian-vault memory for Claude Code with a
+  lean index and a health audit; the closest neighbour on the memory side.
+- [claude-memory-health](https://github.com/alexknowshtml/claude-memory-health) and
+  [claude-memory-compiler](https://github.com/coleam00/claude-memory-compiler): Markdown memory audit and
+  consolidation.
+- [obsidian-mcp-server](https://github.com/cyanheads/obsidian-mcp-server): MCP tools for Obsidian.
+- [Tag Wrangler](https://github.com/pjeby/tag-wrangler), [Linter](https://github.com/platers/obsidian-linter)
+  and Smart Rename: the in-app layer neurokeeper defers to. The engines detect and propose; these apply.
 
-What's different here: the deterministic vault-hygiene **engine suite** (tag / frontmatter / taxonomy / link-aware rename) + memory-audit behind a **portable core** - one codebase running as a Claude Code plugin *and* a standalone CLI/CI tool - rather than any single one of the above. A source-verified survey of the field (and exactly where neurokeeper is differentiated) is in [`docs/competitive-landscape.md`](docs/competitive-landscape.md).
+What is different here is the deterministic engine suite behind one portable core. A source-checked survey
+of the field: [`docs/competitive-landscape.md`](docs/competitive-landscape.md). Where it is heading, and
+what is deliberately not planned: [`docs/roadmap.md`](docs/roadmap.md).
 
-Where this is heading (repository-agnostic backends, editor-state preflight, Bases/dashboard output adapters, and what is deliberately NOT planned) lives in [`docs/roadmap.md`](docs/roadmap.md); the backend-seam contract it builds on is [`docs/adr-0001-backend-contract.md`](docs/adr-0001-backend-contract.md).
+## Security and license
 
-## Security & license
-- **License:** MIT - see [`LICENSE`](LICENSE).
-- **Secret scanning:** CI runs `gitleaks` with its default rules (secret-only) on every push, blocking.
-  Maintainers additionally run a private keyword OPSEC scan before publishing; that config enumerates the
-  terms it looks for, so it is kept out of the public tree (gitignored, local-only) and is not needed to
-  build, test, or use the project. See [`SECURITY.md`](SECURITY.md).
+MIT, see [`LICENSE`](LICENSE). CI runs `gitleaks` on every push. Maintainers also run a private keyword scan
+before publishing; its config lists the terms it looks for, so it stays out of the public tree and is not
+needed to build, test or use the project. Optional extras and their licences, including two copyleft ones,
+are listed in [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md). Report issues as described in
+[`SECURITY.md`](SECURITY.md).
