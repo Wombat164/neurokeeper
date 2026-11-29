@@ -6,6 +6,21 @@ Full per-release notes: https://github.com/Wombat164/neurokeeper/releases
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-11-29
+
+### Fixed
+- **`ref-audit` no longer collects links from inline code or `~~~` fences** (#71). A note that documents link
+  syntax ("validate every generated `[[wikilink]]`") was reported as a broken link. Code inside a link's own
+  anchor text still counts, so `[[note#Using `init` safely]]` resolves.
+- **`ref-audit` audits attachment folders as link targets, not sources** (#72). Saved web pages in an
+  attachments folder flooded `broken_links` with root-relative paths and the orphan count with pages nobody
+  links to. Default: the vault's own `VAULT_SCAN_EXCLUDE` folders that the audit still walks; override with
+  `VAULT_REFAUDIT_SOURCE_EXCLUDE`. The report states `sources` and `source_excluded`, so two engines that count
+  different populations say so. On a real 580-note vault: broken links 245 to 83, orphans 247 to 156.
+- **`hooks-audit` reports a fallback dispatcher as information, not as shadowed** (#73): a `.git/hooks` script
+  whose only line hands off to `<core.hooksPath>/<name>` keeps fresh clones gated. One that points at a missing
+  hook is the new finding `fallback-broken`.
+
 ## [0.12.0] - 2026-11-29
 
 ### Changed (release preparation)

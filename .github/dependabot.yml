@@ -10,6 +10,11 @@ updates:
     commit-message:
       prefix: "deps"
     labels: ["dependencies", "python"]
+    # The project supports Python 3.9 (pyproject `requires-python`); pytest 9 does not, and the grouped
+    # update that raised the floor to it failed every 3.9 job (PR #64). Lift this when the floor moves.
+    ignore:
+      - dependency-name: "pytest"
+        versions: [">=9"]
     groups:
       python:
         patterns: ["*"]

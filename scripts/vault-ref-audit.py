@@ -49,7 +49,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _vault_lib import VAULT  # noqa: E402
+from _vault_lib import SCAN_EXCLUDE, VAULT  # noqa: E402
 try:
     from _vault_lib import force_utf8_stdout
     force_utf8_stdout()
@@ -71,6 +71,36 @@ WALK_EXCLUDE = tuple(x for x in (os.environ.get("VAULT_REFAUDIT_EXCLUDE")
 _MDLINK = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 _URI = re.compile(r"^[a-z][a-z0-9+.\-]*:", re.I)
 _FENCE = re.compile(r"```.*?```", re.S)
+_TILDE_FENCE = re.compile(r"~~~.*?~~~", re.S)
+# Inline code spans (CommonMark: a run of N backticks closed by a run of exactly N). A wikilink inside one is
+# documentation of link syntax, not a link; Obsidian does not render it as one (issue #71).
+_INLINE_CODE = re.compile(r"(`+)(?!`).+?(?<!`)\1(?!`)")
+# Notes in these folders are link TARGETS (and their media can be orphaned) but are not audited as link
+# SOURCES: attachment folders hold saved or converted web pages whose root-relative paths flood broken_links
+# (issue #72). Default: the vault's own scan excludes that this audit still walks (typically the attachments
+# folder); override with VAULT_REFAUDIT_SOURCE_EXCLUDE (comma-separated prefixes, empty string for none).
+_SRC_ENV = os.environ.get("VAULT_REFAUDIT_SOURCE_EXCLUDE")
+SOURCE_EXCLUDE = tuple(x.strip().strip("/") for x in (_SRC_ENV.split(",") if _SRC_ENV is not None else
+                       [e for e in SCAN_EXCLUDE if e not in WALK_EXCLUDE and not e.startswith(".")])
+                       if x.strip())
+
+
+_WIKILINK_SPAN = re.compile(r"\[\[[^\[\]\n]*\]\]")
+
+
+def _strip_inline_code(body):
+    """Remove inline code spans, except a span that sits INSIDE a wikilink (`[[note#Using `x` safely]]` is a
+    link whose anchor text contains code; `` `[[note]]` `` is code that shows link syntax)."""
+    inside = [m.span() for m in _WIKILINK_SPAN.finditer(body)]
+
+    def repl(m):
+        s, e = m.span()
+        return m.group(0) if any(a < s and e < b for a, b in inside) else ""
+    return _INLINE_CODE.sub(repl, body)
+
+
+def _source_excluded(rp):
+    return any(rp == e or rp.startswith(e + "/") for e in SOURCE_EXCLUDE)
 _BASE_REF = re.compile(r'["\']([^"\']+\.(?:md|canvas|png|jpe?g|gif|svg|webp|pdf|excalidraw))["\']', re.I)
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*\S)")
 _BLOCKID = re.compile(r"\s\^([A-Za-z0-9][\w-]*)\s*$")
@@ -226,7 +256,7 @@ def main():
         files_by_name.setdefault(base.lower(), []).append(rp)
         if ext.lower() in NOTE_EXTS:
             notes_by_stem.setdefault(stem.lower(), []).append(rp)   # resolvable as a link target
-            if rp not in META_FILES:                                # but don't AUDIT config/meta notes
+            if rp not in META_FILES and not _source_excluded(rp):   # don't AUDIT config/meta or attachments
                 notes.append(rp)
 
     def _shortest(paths):
@@ -285,8 +315,9 @@ def main():
             text = open(os.path.join(VAULT, rp.replace("/", os.sep)), encoding="utf-8", errors="replace").read()
         except OSError:
             continue
-        body = _FENCE.sub("", text)
-        headings_by_note[rp] = _heading_block_index(body)
+        body = _TILDE_FENCE.sub("", _FENCE.sub("", text))
+        headings_by_note[rp] = _heading_block_index(body)   # headings keep their inline code (anchor text)
+        body = _strip_inline_code(body)
         pairs = [(lk.target, lk.anchor) for _s, lk in backend.find_links(body)]   # wikilinks carry .anchor
         for m in _MDLINK.finditer(body):
             t, _, a = m.group(1).split('"')[0].strip().partition("#")
@@ -432,7 +463,9 @@ def main():
     hard_defects = len(broken_canvas) + len(broken_base) + (len(broken_links) if strict else 0)
     result = {
         "notes": len(notes), "files": len(all_files),
-        "counts": {"broken_links": len(broken_links), "broken_canvas": len(broken_canvas),
+        "counts": {"sources": len(notes), "source_excluded": sum(1 for f in all_files if _source_excluded(f)
+                                                                 and os.path.splitext(f)[1].lower() in NOTE_EXTS),
+                   "broken_links": len(broken_links), "broken_canvas": len(broken_canvas),
                    "broken_base": len(broken_base), "broken_anchors": len(broken_anchors),
                    "orphans": len(orphans), "dead_ends": len(dead_ends), "isolated": len(isolated),
                    "orphan_media": len(orphan_media), "stem_collisions": len(stem_collisions)},
