@@ -62,9 +62,10 @@ result: `ok`, `fail`, or `skipped`. Skipped is never shown as passed.
 
 1. Install the command-line tool (Python 3.9 or newer):
    ```
-   pipx install git+https://github.com/Wombat164/neurokeeper@v0.12.0
+   pipx install neurokeeper
    ```
-   Or run it once without installing: `uvx --from git+https://github.com/Wombat164/neurokeeper@v0.12.0 neurokeeper --list`.
+   Or run it once without installing: `uvx neurokeeper --list`. To track a tag straight from GitHub:
+   `pipx install git+https://github.com/Wombat164/neurokeeper@v0.12.0`.
 2. Look before anything is written. `init` reports how many notes it can see; a wrong root would
    otherwise report clean forever:
    ```
