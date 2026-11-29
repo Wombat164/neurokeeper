@@ -6,6 +6,86 @@ Full per-release notes: https://github.com/Wombat164/neurokeeper/releases
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-11-29
+
+### Changed (release preparation)
+- **Everything is opt-in in `bootstrap.ps1`** (`-WithEverything` or `NEUROKEEPER_WITH_EVERYTHING=1`): an
+  operator convenience, never a dependency of the engines.
+- **`THIRD-PARTY-LICENSES.md` names the optional extras**, including the two copyleft ones (PyMuPDF,
+  AGPL-3.0; extract-msg, GPL).
+- **Line endings are LF by default** (`.gitattributes`); extensionless hooks committed with CRLF broke on
+  Linux and macOS.
+- **`tools/lexicon.deny.hashes` is no longer published.** Unsalted hashes of single words are a dictionary
+  away from the words; keep a hashed denylist private or key it.
+- **ADR-0004 refuses DLP verdicts and permission vocabulary**: engines detect shapes, policy belongs to the
+  system that answers for it.
+
+### Added
+- **`memory-consolidate --verify-links BEFORE AFTER`.** Exits `1` if compacting an index lost any
+  markdown link target, naming each one. Needs no memory store, so it works on an index kept
+  anywhere. This splits an operation that was being done entirely by hand: **which hook survives a
+  compression is editorial**, and no engine should arbitrate it, but **whether a pointer survived is
+  not a judgement**. An index is a link table, and a lost target removes a memory from reach while
+  the file still looks healthy and gets *smaller*, which reads as progress. Duplicate targets are
+  counted rather than set-deduped, because a target listed twice and kept once has also lost a
+  pointer; additions are reported and do not fail. The hand-rolled version this replaces matched
+  bare `(...)` groups, so it read ordinary parenthetical prose as a link target and refused six
+  correct rewrites. Scope is stated rather than implied: it sees inline `[text](target)` links only
+  (images included); reference-style links and `[[wikilinks]]` are invisible to it, so the output
+  names the link count it worked from and a 0-link "pass" is visible for the vacuous claim it is.
+  An unreadable or non-UTF-8 file exits `3` (unreachable), never a verdict.
+- **`memory-consolidate --help` / `-h`.** Prints the modes, options and exit codes, and needs no
+  store: the moment you most need help is when the engine is refusing to run.
+- **`memory-consolidate --lint` reports the link-markup floor** when the index is over its byte
+  target, and says `UNREACHABLE by compression` when the links alone already exceed it. A 188-link
+  index carries roughly 14KB of link markup before a word of hook text, so a 17.5KB target leaves
+  about 19 characters per entry. Past that point "compress" means "delete knowledge", and a linter
+  that says it every run is a linter that gets switched off. Demotion to an `archive-*` index is the
+  lever there, and it is the operator's call, not a byte threshold's.
+
+- **`parse_denylist`, `compile_denylist`, `dead_patterns` exported from `neurokeeper.lib`.** A
+  denylist is read by the tool that ENFORCES it and the tool that AUDITS it, and those two must
+  never parse differently. `denylist-audit` had the only correct parser and kept it private, so a
+  consumer wrote its own.
+
+  That consumer's parser did not strip the trailing `# example:` comment this format requires. When
+  the list was annotated per the audit's own rule, the comment was compiled INTO every pattern and
+  the enforcing gate silently stopped matching anything, while the audit reported all 142 entries
+  live. The failure is invisible in exactly one direction: the optimistic tool is the one reporting.
+
+  `compile_denylist` returns `[(compiled, source)]`, which is the shape an enforcing gate wants, so
+  no consumer needs to re-derive which part of a line is the pattern. This is the how-to's own rule
+  applied to itself: a helper an engine had to re-implement is a core bug.
+
+### Changed
+- **`memory-consolidate --check` and `--terse` carry the `--lint` finding count.** They reported
+  only the defects they themselves counted, so `--check` printed `memory OK: 21KB, 0 defects` on a
+  file for which `--lint`, in the same state, printed two cap breaches and 17 findings. Both were
+  accurate about their own scope and the pair was useless: `--check` is the mode wired into
+  automated health reporting, so its verdict is the one that gets seen. **Exit codes are
+  unchanged**, index shape stays advisory. What a health line may claim is a separate question
+  from what it is entitled to fail on. The count covers everything `--lint` reports as a finding:
+  caveman shape findings plus size-target breaches. Counting only the shape findings would have
+  left the original disagreement alive in a narrower form (an 18KB caveman-clean index claiming
+  `0 defects` with no note while `--lint` reports a target breach on the same file).
+
+### Fixed
+- **`memory-consolidate` refuses unknown options instead of ignoring them.** `--help` used to fall
+  through the argv loop and run the DEFAULT REPORT, and so did any typo: `--lnt` printed a full,
+  healthy-looking analysis. A mode flag that is silently ignored is worse than one that does not
+  exist, because its output is indistinguishable from success. Unknown options and stray positional
+  arguments now exit `2` and name the offending word.
+- **The doctor run-receipt could name a version other than the one that ran.** `_version()` preferred
+  installed distribution metadata over the adjacent `pyproject.toml`. An EDITABLE install serves code
+  straight from the checkout while pinning the version recorded at `pip install` time, so bumping the
+  version and running the engine produced a receipt naming the PREVIOUS release while executing the
+  new code. Observed doing exactly that, one release after the fact.
+
+  A pyproject beside the engine now wins, because it means we are running from a checkout. Nothing
+  changes for a wheel install, where no adjacent pyproject exists and the metadata is authoritative.
+  The receipt exists to answer "what produced this report", and one that can name the wrong version
+  is worse than none, because it is trusted.
+
 ## [0.11.2] - 2026-08-17
 
 Three correctness fixes, all found by RUNNING the engines against a real collection rather than by

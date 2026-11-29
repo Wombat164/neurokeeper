@@ -51,26 +51,11 @@ import sys
 
 EXIT_OK, EXIT_FINDINGS, EXIT_UNCONFIGURED, EXIT_UNREACHABLE = 0, 1, 2, 3
 
-_EXAMPLE = re.compile(r"#\s*example:\s*(.+?)\s*$", re.I)
-
-
-def parse_denylist(path):
-    """Entries as (raw, kind, pattern, example, lineno). Comments and blanks dropped."""
-    out = []
-    for i, line in enumerate(open(path, encoding="utf-8", errors="replace").read().splitlines(), 1):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        m = _EXAMPLE.search(line)
-        example = m.group(1) if m else None
-        body = line[:m.start()].strip() if m else stripped
-        if body.startswith("regex:"):
-            out.append({"raw": body, "kind": "regex", "pattern": body[len("regex:"):],
-                        "example": example, "line": i})
-        else:
-            out.append({"raw": body, "kind": "literal", "pattern": re.escape(body),
-                        "example": example or body, "line": i})
-    return out
+# The parse lives in _denylist so the GATE that enforces a list and the AUDIT that checks it
+# cannot drift. They did, in a consumer: its gate did not strip the trailing example comment
+# this format requires, so annotating the list disarmed every pattern while this audit still
+# reported them live. One parser, exported through neurokeeper.lib for external engines.
+from _denylist import parse_denylist  # noqa: E402
 
 
 def check_liveness(entries):

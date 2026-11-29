@@ -25,8 +25,13 @@ def _vault(root, files):
 
 def _env(vault, **extra):
     e = dict(os.environ, VAULT_ROOT=str(vault))
-    e.pop("FRONTMATTER_SCHEMA", None)          # deterministic regardless of the caller's real env
-    e.pop("CLAUDE_MEMORY_DIR", None)
+    # Deterministic regardless of the caller's real env. NEUROKEEPER_ENGINE_PATH and
+    # IDENTIFIER_REGISTER were not stripped, so on any machine configured for a real vault its
+    # external engines and register joined this clean temp vault's run and failed the roll-up:
+    # the suite passed only where nothing was configured.
+    for k in ("FRONTMATTER_SCHEMA", "CLAUDE_MEMORY_DIR", "NEUROKEEPER_ENGINE_PATH",
+              "IDENTIFIER_REGISTER", "SPL_MODEL", "SKILL_REFS_DIRS"):
+        e.pop(k, None)
     e.update(extra)
     return e
 

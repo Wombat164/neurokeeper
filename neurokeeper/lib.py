@@ -54,6 +54,15 @@ try:
 except ImportError:  # pragma: no cover
     Finding = to_sarif = None
 
+# Exported because a consumer re-implemented it and disarmed its own gate: the private parser did
+# not strip the trailing `# example:` comment this format requires, so annotating the list compiled
+# the comment into every pattern while the audit still reported them all live. A denylist is read by
+# the tool that ENFORCES it and the tool that CHECKS it, and those two must never parse differently.
+try:
+    from _denylist import compile_denylist, dead_patterns, parse_denylist  # noqa: E402
+except ImportError:  # pragma: no cover
+    parse_denylist = compile_denylist = dead_patterns = None
+
 __all__ = [
     # walking and reading a collection
     "VAULT", "md_files", "split_frontmatter", "parse_frontmatter",
@@ -66,6 +75,8 @@ __all__ = [
     "within_vault", "safe_write", "in_forbidden_zone",
     # reporting
     "Finding", "to_sarif",
+    # reading a denylist the SAME way the enforcing gate and the auditing engine do
+    "parse_denylist", "compile_denylist", "dead_patterns",
     # platform
     "force_utf8_stdout",
 ]

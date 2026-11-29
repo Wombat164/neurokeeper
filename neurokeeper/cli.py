@@ -23,12 +23,37 @@ ENGINES = {
     "taxonomy-inventory": "vault-taxonomy-inventory.py",
     "ref-audit":          "vault-ref-audit.py",
     "correlate":          "vault-correlate.py",
+    # Reads the note LINK GRAPH, which correlate does not: correlate keeps a truncated
+    # links_out per card and uses it as a one-hop distinctness test, with no backlinks and no
+    # weights. Relatedness derived here is a CANDIDATE generator, never an identity authority:
+    # on the reference vault the graph covers 3.7 percent of the authoritative identifier list,
+    # so "no node" can never mean "no such thing".
+    "graph":              "vault-graph.py",
     # Advisory and deliberately outside the doctor composition: it produces a candidate list for a
     # person to judge, and a suggestion engine inside a health gate would get the gate switched off.
     "semantic-gaps":      "vault-semantic-gaps.py",
     # Not part of the doctor composition either: doctor reports on vault health, this reports
     # on what a push or a paste would disclose. Different question, different failure mode.
     "egress-gate":        "egress-gate.py",
+    # A GATE for callers of the Obsidian CLI, not a health check, so it is outside doctor as well.
+    # It exists because the `obsidian` on PATH IS the Electron app: with no instance running a "CLI
+    # call" BOOTS it instead of failing fast, which reads as a hang rather than an error. Anything
+    # shelling out to that CLI has to ask this first. Exit 1 means "do not call it", not "unhealthy".
+    "obsidian-preflight": "obsidian-preflight.py",
+    # Skill definitions are instructions an agent executes without being able to check them first,
+    # so a dead path in one is a correctness defect, not a typo. Same argument as the wiki-coverage
+    # gate, applied to prose instead of flags.
+    "skill-refs-lint":    "skill-refs-lint.py",
+    # Proves the OTHER gates still fire, by making each catch a planted fault. Outside doctor: a
+    # roll-up that graded its own graders would be the shape this engine exists to detect.
+    "gate-liveness":      "gate-liveness.py",
+    # The same argument one level down, and the reason it is a separate engine: gate-liveness
+    # proves a gate can REFUSE, this proves a pattern can MATCH. A detector whose patterns are
+    # blind reports zero findings, and zero findings is what a healthy subject looks like.
+    # Measured: identifier patterns anchored with a word boundary returned nothing from six
+    # document collections, because that boundary counts underscore as a word character and the
+    # collections carried their identifiers in underscore-separated filenames.
+    "pattern-liveness":   "pattern-liveness.py",
     "doctor":             "vault-doctor.py",
     "memory-consolidate": "memory-consolidate.py",
     "registry-generate":  "registry-generate.py",
@@ -108,9 +133,22 @@ def _resolve(engine):
     _usage(2)
 
 
+def _invocation():
+    """How THIS process was started, so the banner teaches a form that actually runs here.
+
+    Printing the bare `neurokeeper ...` form unconditionally is wrong on any machine where the
+    generated console-script shim is refused (see `__main__.py`): the one place a user looks for
+    the working invocation would then advertise the one that does not work.
+    """
+    argv0 = os.path.basename(sys.argv[0] or "")
+    return "neurokeeper" if argv0.startswith("neurokeeper") and not argv0.endswith(".py") \
+        else "python -m neurokeeper"
+
+
 def _usage(rc=0):
     out = sys.stderr if rc else sys.stdout
-    print("usage: neurokeeper <engine> [args]\n\nengines:", file=out)
+    inv = _invocation()
+    print(f"usage: {inv} <engine> [args]\n\nengines:", file=out)
     for name in ENGINES:
         print(f"  {name}", file=out)
     # Deliberately NOT wrapped in a try. An earlier version caught SystemExit here so that --list
@@ -122,7 +160,7 @@ def _usage(rc=0):
         print("\nexternal engines (via " + ENGINE_PATH_VAR + "):", file=out)
         for name, (_, src) in sorted(external.items()):
             print(f"  {name:<22} {src}", file=out)
-    print("\nexample: neurokeeper name-reconcile --json", file=out)
+    print(f"\nexample: {inv} name-reconcile --json", file=out)
     sys.exit(rc)
 
 

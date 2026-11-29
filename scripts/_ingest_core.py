@@ -9,7 +9,7 @@
 # @forbidden:   n/a (writes nothing)
 # @audit:       none
 # @status:      experimental
-# @doc:         docs/adr-0004-ingestion-source-seam.md
+# @doc:         none (the ingestion-source design notes are not published)
 """Source-agnostic core for ingestion engines.
 
 Everything downstream of ingest is the same regardless of what produced the record: recognising that
@@ -36,6 +36,7 @@ under-scores that share of the corpus while the report still looks healthy.
 # while passing on any newer interpreter, which is exactly how it reached a release.
 from __future__ import annotations
 
+import pathlib
 import re
 from datetime import datetime, timezone
 
@@ -54,7 +55,7 @@ except ImportError:                      # optional: without it, deadline phrase
 # everyone else, and it cannot be corrected without editing the engine.
 #
 # A pack declares, per language, the vocabulary for each signal, plus PROBES the parity harness uses
-# to prove the language is actually wired up. See `config.example/ingest-languages.example.yaml`.
+# to prove the language is actually wired up. No example pack ships yet; the parity tests carry the reference shape.
 #
 # The engine ships NO packs. `load_language_packs()` returns empty structures until a caller supplies
 # them, and `parity_failures()` reports an unconfigured engine rather than silently passing.
@@ -154,8 +155,15 @@ def load_language_packs(cfg):
 # ---------------------------------------------------------------------------
 INLINE_ATTACH = re.compile(
     r"^(image|oledata|ole)\d*\.(png|jpe?g|gif|bmp|emf|wmf|mso)$|^winmail\.dat$", re.I)
+# NESTED_CONTAINER_EXT are formats this family READS AS INPUT and therefore must also read when
+# they arrive nested inside themselves. Leaving them out of PARSEABLE_EXT reported them as
+# "not-parseable", a bucket whose name reads like a capability limit and was in fact recursion
+# nobody had written. 21 instances in one collection, on the highest-scoring threads in it.
+# Recursion safety (declared depth, cycle protection, counted refusals) lives in _recursion.
+# See issue #57.
+NESTED_CONTAINER_EXT = {".msg", ".eml"}
 PARSEABLE_EXT = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls",
-                 ".csv", ".txt", ".md", ".rtf"}
+                 ".csv", ".txt", ".md", ".rtf"} | NESTED_CONTAINER_EXT
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"}
 
 
@@ -554,6 +562,28 @@ def report_name(engine: str, stamp, source: str | None = None, ext: str = "md") 
     stamp = stamp.strftime(REPORT_STAMP) if hasattr(stamp, "strftime") else str(stamp)
     middle = f"{source}-" if source else ""
     return f"{engine}-{middle}{stamp}.{ext.lstrip('.')}"
+
+
+def report_target(out_dir, engine: str, stamp, provenance: dict, *, source=None,
+                  exts=("json", "md"), force: bool = False, force_flag: str = "--force-report"):
+    """Report paths for a run, with the overwrite guard already applied.
+
+    report_name's own docstring names the hazard: two subjects processed on one day must not
+    overwrite each other. Its safeguard was an optional `source` argument that the caller had to
+    remember, and the per-day engine did not pass one. Remembering is not a control.
+
+    So this asks for the provenance block up front and refuses, before anything is written, to
+    replace an artefact produced by a different invocation. An identical invocation still
+    overwrites, which is what keeps a re-run idempotent rather than a conflict.
+
+    Returns {ext: Path}. The FIRST extension is the one carrying provenance and therefore the one
+    checked; pass the machine-readable format first.
+    """
+    import _provenance
+    out_dir = pathlib.Path(out_dir)
+    paths = {e: out_dir / report_name(engine, stamp, source=source, ext=e) for e in exts}
+    _provenance.guard(str(paths[exts[0]]), provenance, force=force, force_flag=force_flag)
+    return paths
 
 
 def slug(text: str, maxlen: int = 60) -> str:

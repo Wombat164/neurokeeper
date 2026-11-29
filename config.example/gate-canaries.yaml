@@ -1,0 +1,124 @@
+# Planted faults, one per gate. Each is a fault the gate EXISTS to catch; the harness asserts the
+# gate refuses AND names the subject.
+#
+# Why a fixture rather than a unit test: unit tests construct the world the gate expects, which is
+# exactly the world in which it works. Every silent-gate defect found in this suite came from the
+# gate becoming UNREACHABLE (config unwired, pattern list eaten by a parser, severity keyed on a
+# string nothing emits), and a unit test cannot see any of those because it never runs the wiring.
+#
+# expect_names is not decoration. A gate that refuses without naming its subject is the other half
+# of the same defect: a marking counted with no document named, a rejection with an empty message.
+#
+# ADDING ONE: point `fixture` at a directory under scripts/fixtures/canaries/, set `env`/`args` the
+# way the deployment invokes the gate, and give at least one substring from the subject it must
+# name. A canary that passes without expect_names proves the gate exits non-zero, which is the
+# weaker half of what you want to know.
+
+- gate: skill-refs-lint
+  args: ["--root", "{fixture}", "--check"]
+  fixture: skill-refs
+  expect_exit: 1
+  expect_names: ["scripts/ghost.sh"]
+
+- gate: ref-audit
+  engine: vault-ref-audit.py
+  args: ["--check"]
+  fixture: refs
+  env:
+    VAULT_ROOT: "{fixture}"
+  expect_exit: 1
+  # A broken CANVAS ref, not an unresolved wikilink. The first canary planted here used a wikilink
+  # and reported the gate DEAD; the gate was right and the canary was wrong. This engine documents
+  # unresolved links as informational on purpose, because in a notes app a link to a note you have
+  # not written yet is a legitimate authoring state, while a canvas pointing at a missing file is
+  # always a defect. A canary must plant the fault the gate actually gates on.
+  expect_names: ["broken canvas"]
+
+- gate: frontmatter-lint
+  engine: vault-frontmatter-lint.py
+  args: ["--check"]
+  fixture: frontmatter
+  env:
+    VAULT_ROOT: "{fixture}"
+  # A note with no frontmatter is a finding this engine reports; the count must be visible even
+  # where the engine treats it as informational rather than gating.
+  expect_exit: 0
+  expect_names: ["no_fm"]
+
+- gate: denylist-audit
+  args: ["--denylist", "{fixture}/denylist.txt", "--check"]
+  fixture: denylist
+  expect_exit: 1
+  # A DEAD PATTERN, not a missing term. The fixture's first entry requires a digit its own declared
+  # example does not have, so it matches nothing while reading as reasonable. That is the defect
+  # observed in a consumer, where a word-boundary fix was written malformed and silently disabled
+  # the term. The fixture also carries a HEALTHY entry, so a pass shows the gate discriminates
+  # rather than merely complaining about any file it is shown.
+  expect_names: ["GHOSTTERM"]
+
+- gate: vault-doctor
+  engine: vault-doctor.py
+  args: ["--check"]
+  fixture: refs
+  env:
+    VAULT_ROOT: "{fixture}"
+  expect_exit: 1
+  # The roll-up must NAME the engine that failed. Doctor's own exit line says it asserts "an engine
+  # errored or a real gate failed", not that the collection is healthy, and the failure this canary
+  # guards is the aggregate one: a composed check going quiet and the roll-up still reading OK.
+  # Reuses the ref-audit fixture deliberately, since a second broken tree would prove nothing more.
+  expect_names: ["ref-audit"]
+
+- gate: register-lint
+  args: ["--root", "{fixture}", "--check"]
+  fixture: register
+  env:
+    IDENTIFIER_REGISTER: "{fixture}/register.yaml"
+  expect_exit: 1
+  # A WRONG-CATEGORY value, not a missing one: BETA-2 is an agreement declared under the request
+  # field, which the register itself makes decidable. Field names in the fixture are generic on
+  # purpose: the egress gate refused an earlier version that used a real deployment's vocabulary,
+  # which is the gate doing its job on a fixture headed for a public repo. The fixture also carries a correctly-filed
+  # pair, so a pass shows the gate distinguishes the categories rather than complaining about any
+  # value it is shown.
+  expect_names: ["BETA-2"]
+
+# ---------------------------------------------------------------------------------------------
+# WHY FOUR GATES HAVE NO CANARY, recorded so UNPROVEN does not read as neglect.
+#
+# custody-audit, hooks-audit, path-audit and vendor-audit audit GIT REPOSITORY STATE: which hooks a
+# clone would receive, whether core.hooksPath resolves, whether a vendored copy matches its source.
+# A static fixture directory cannot express any of those faults, because the fault lives in a .git
+# directory that cannot itself be committed as a fixture.
+#
+# Measured rather than assumed: pointing hooks-audit at a fixture made it resolve the REPO's own
+# hooksPath and report OK, and pointing path-audit at one made it report a finding about the
+# fixture lacking the repo's bootstrap directory. Both answers were about the wrong subject.
+#
+# Giving these canaries needs a harness that can `git init` a scratch repository and plant state in
+# it, which is a different mechanism from the fixture directories used here. Until that exists they
+# stay UNPROVEN, which is the honest state and the one this engine was built to make visible.
+#
+# `init` is a wizard rather than a gate: it has no refusal to prove.
+# `gate-liveness` is this engine. Grading the grader needs something outside it.
+
+- gate: pattern-liveness
+  args: ["--config", "{fixture}/topics.yaml", "--key", "topics"]
+  fixture: patterns
+  expect_exit: 1
+  # Names the blind pattern, not merely the count. A gate reporting "2 findings" without saying
+  # WHICH is the other half of the defect this suite exists for, and the fixture deliberately
+  # carries a healthy pattern too: a canary in which everything is faulty cannot show that the gate
+  # discriminates rather than simply always refusing.
+  expect_names: ["BLIND-ONE"]
+
+- gate: vault-graph
+  engine: vault-graph.py
+  args: ["--vault", "{fixture}/vault", "build", "--canary", "{fixture}/canary.yaml",
+         "--out", "{fixture}/out/graph.json", "--cache", "{fixture}/out/cards.json", "--force"]
+  fixture: graph
+  expect_exit: 1
+  # Names the failing PAIR, not just a count. The fixture carries a healthy pair alongside the
+  # planted one so this also shows the measure discriminates rather than refusing everything: a
+  # canary set where every pair is faulty cannot tell those two states apart.
+  expect_names: ["gamma.md"]

@@ -1,0 +1,12 @@
+# Minimal register for the canary. Two identifiers, one of each category, so a finding proves the
+# gate distinguishes the categories rather than complaining about any value it sees.
+tiers: [request, agreement]
+tier_fields:
+  request: req_ref
+  agreement: agr_ref
+entities:
+  ALPHA-1: {tier: request, source: decided}
+  BETA-2: {tier: agreement, source: decided}
+identifier_patterns:
+  demo:
+    match: '\b(ALPHA-1|BETA-2)\b'

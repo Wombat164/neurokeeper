@@ -1,0 +1,11 @@
+# A planted fault for pattern-liveness. Tokens are SYNTHETIC.
+#
+# The fault: an identifier pattern anchored with a word boundary. It looks right and cannot match
+# its own token inside a snake_case filename, because `\b` counts underscore as a word character.
+# A gate that has stopped seeing this reports zero findings, which is what a clean set looks like.
+topics:
+  BLIND-ONE: '\bZTAG\b'
+  BLIND-TWO: '\bQMARK\b|some\s*prose'
+  # The control: the same identifier, anchored so that `_`, `-` and `.` all separate. A canary in
+  # which everything is faulty cannot show that the gate discriminates.
+  HEALTHY: '(?<![A-Za-z0-9])WXYZ(?![A-Za-z0-9])'

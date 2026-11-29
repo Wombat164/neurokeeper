@@ -1,0 +1,11 @@
+# Planted fault for the denylist-audit canary.
+#
+# The first entry is DEAD: the pattern requires a digit where the declared example has none, so it
+# matches nothing while looking entirely reasonable. That is the real defect this gate exists to
+# catch, observed in a consumer where a word-boundary fix was written malformed and silently
+# disabled the term. A denylist term that over-fires is visible; one that matches nothing is not.
+#
+# The second entry is healthy, and is here on purpose: a canary that plants a fault into an
+# otherwise empty file cannot show that the gate DISCRIMINATES, only that it complains.
+regex:(?i)\bGHOSTTERM\d+\b    # example: GHOSTTERM
+regex:(?i)\bLIVETERM\b        # example: LIVETERM

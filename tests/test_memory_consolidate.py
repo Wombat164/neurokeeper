@@ -254,3 +254,377 @@ def test_suppression_is_reported_not_silent(tmp_path):
     d = _json(_store(tmp_path, files), "--candidates")
     assert d["suppressed"]["cosession_only"] == 1
     assert "tiebreaker" in d["suppressed"]["rule"]
+
+
+# --------------------------------------------------------------------------------------------
+# CLI honesty: --help, unknown-option refusal, and the --check/--lint agreement.
+# --------------------------------------------------------------------------------------------
+
+def _bare(*args):
+    """Run with NO store configured, to prove a mode does not need one."""
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_MEMORY_DIR"}
+    return subprocess.run([sys.executable, ENGINE, *args], capture_output=True, text=True, env=env)
+
+
+def test_help_prints_usage_and_does_not_run_the_report(tmp_path):
+    # --help used to fall through the argv loop and print a full analysis. A help flag that
+    # answers with a health report is indistinguishable from a help flag that does not exist.
+    store = _store(tmp_path, {"MEMORY.md": "- [a](a.md)\n", "a.md": "x\n"})
+    for flag in ("--help", "-h"):
+        r = _run(store, flag)
+        assert r.returncode == 0, r.stderr
+        assert "usage: memory-consolidate" in r.stdout
+        assert "--verify-links" in r.stdout          # every mode is listed, not just the old ones
+        assert "5-metric health score" not in r.stdout   # the default report did NOT run
+
+
+def test_help_works_without_a_store():
+    # Help must not depend on reaching the subject: the moment you most need it is when the
+    # engine is refusing to run.
+    r = _bare("--help")
+    assert r.returncode == 0
+    assert "usage: memory-consolidate" in r.stdout
+
+
+def test_unknown_option_is_refused_not_silently_ignored(tmp_path):
+    # The real failure: `--lnt` printed a full, healthy-looking analysis. Exit 2, say the word
+    # back, and run nothing.
+    store = _store(tmp_path, {"MEMORY.md": "- [a](a.md)\n", "a.md": "x\n"})
+    r = _run(store, "--lnt")
+    assert r.returncode == 2
+    assert "--lnt" in r.stderr
+    assert r.stdout == ""                            # no report was produced
+
+
+def test_positional_argument_is_refused(tmp_path):
+    store = _store(tmp_path, {"MEMORY.md": "- [a](a.md)\n", "a.md": "x\n"})
+    r = _run(store, "somefile.md")
+    assert r.returncode == 2
+    assert "options only" in r.stderr
+
+
+def test_today_still_takes_its_value_and_is_not_read_as_an_unknown_arg(tmp_path):
+    # The value after --today is a value. Rejecting unknown args must not start rejecting it.
+    store = _store(tmp_path, {"MEMORY.md": "- [a](a.md)\n", "a.md": "x\n"})
+    r = _run(store, "--json", "--today", "2026-01-01")
+    assert r.returncode == 0, r.stderr
+    json.loads(r.stdout)
+
+
+def test_today_without_a_value_is_refused(tmp_path):
+    store = _store(tmp_path, {"MEMORY.md": "- [a](a.md)\n", "a.md": "x\n"})
+    r = _run(store, "--today")
+    assert r.returncode == 2
+    assert "YYYY-MM-DD" in r.stderr
+
+
+def _long_entry(n):
+    """An index entry over CAVEMAN_MAX_ENTRY_CHARS, so --lint has something to find."""
+    return "- [x](x.md) " + ("padding " * 40) + str(n) + "\n"
+
+
+def test_check_reports_the_lint_findings_instead_of_claiming_clean(tmp_path):
+    # The defect: --check said "0 defects" on a file for which --lint reported findings. Both
+    # were right about their own scope; the pair was useless, and --check is the one that is
+    # wired into automated reporting.
+    store = _store(tmp_path, {"MEMORY.md": "# i\n" + _long_entry(1) + _long_entry(2),
+                              "x.md": "x\n"})
+    lint = _run(store, "--lint")
+    assert "long" in lint.stdout                     # the sibling does see findings
+    chk = _run(store, "--check")
+    assert chk.returncode == 0                       # advisory: shape still does not gate
+    assert "0 defects" in chk.stdout
+    assert "2 lint findings" in chk.stdout, chk.stdout
+
+
+def test_check_stays_silent_about_lint_when_there_is_nothing_to_say(tmp_path):
+    # No findings, no noise: the note must not become permanent furniture.
+    store = _store(tmp_path, {"MEMORY.md": "- [a](a.md) - short hook\n", "a.md": "x\n"})
+    r = _run(store, "--check")
+    assert r.returncode == 0
+    assert "0 defects" in r.stdout
+    assert "lint findings" not in r.stdout
+
+
+def test_terse_carries_the_same_count(tmp_path):
+    # --terse feeds a session-start hook and had the identical blind spot.
+    store = _store(tmp_path, {"MEMORY.md": "# i\n" + _long_entry(1), "x.md": "x\n"})
+    r = _run(store, "--terse")
+    assert r.returncode == 0
+    assert "1 lint findings" in r.stdout, r.stdout
+
+
+def test_check_exit_code_is_unchanged_by_lint_findings(tmp_path):
+    # Carrying the count must not start gating on shape. Shape is an editorial call.
+    store = _store(tmp_path, {"MEMORY.md": "# i\n" + "".join(_long_entry(i) for i in range(5)),
+                              "x.md": "x\n"})
+    assert _run(store, "--check").returncode == 0
+
+
+# --------------------------------------------------------------------------------------------
+# --verify-links: the deterministic rail around an editorial compaction.
+# --------------------------------------------------------------------------------------------
+
+def _pair(tmp_path, before, after):
+    b = tmp_path / "before.md"
+    a = tmp_path / "after.md"
+    b.write_text(before, encoding="utf-8")
+    a.write_text(after, encoding="utf-8")
+    return str(b), str(a)
+
+
+def test_verify_links_passes_when_only_hooks_were_shortened(tmp_path):
+    b, a = _pair(
+        tmp_path,
+        "- [Alpha](alpha.md) - a long explanatory hook that goes on for a while\n"
+        "- [Beta](beta.md) - another long hook with plenty of detail in it\n",
+        "- [Alpha](alpha.md) - short\n- [Beta](beta.md) - short\n",
+    )
+    r = _bare("--verify-links", b, a)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "all 2 link targets preserved" in r.stdout
+
+
+def test_verify_links_fails_and_names_the_lost_target(tmp_path):
+    b, a = _pair(tmp_path,
+                 "- [Alpha](alpha.md) - hook\n- [Beta](beta.md) - hook\n",
+                 "- [Alpha](alpha.md) - hook\n")
+    r = _bare("--verify-links", b, a)
+    assert r.returncode == 1
+    assert "beta.md" in r.stdout
+    assert "1 link target(s) lost" in r.stdout
+
+
+def test_verify_links_does_not_mistake_parenthetical_prose_for_a_link(tmp_path):
+    # The exact bug in the hand-rolled version this flag replaces: matching bare `(...)` groups
+    # read "(no self-referential apparatus)" as a link target, so shortening a hook that happened
+    # to contain a parenthetical looked like a lost pointer and six correct rewrites were refused.
+    b, a = _pair(tmp_path,
+                 "- [Alpha](alpha.md) - a hook (with an aside) and `code(1)` in it\n",
+                 "- [Alpha](alpha.md) - short\n")
+    r = _bare("--verify-links", b, a)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "all 1 link targets preserved" in r.stdout
+
+
+def test_verify_links_counts_duplicates_so_a_lost_repeat_is_caught(tmp_path):
+    # A target listed twice and kept once has lost a pointer. Set comparison would call it clean.
+    b, a = _pair(tmp_path,
+                 "- [A](x.md) - one\n- [A again](x.md) - two\n",
+                 "- [A](x.md) - one\n")
+    r = _bare("--verify-links", b, a)
+    assert r.returncode == 1
+    assert "x.md" in r.stdout
+
+
+def test_verify_links_reports_additions_without_failing(tmp_path):
+    b, a = _pair(tmp_path,
+                 "- [Alpha](alpha.md)\n",
+                 "- [Alpha](alpha.md)\n- [New](new.md)\n")
+    r = _bare("--verify-links", b, a)
+    assert r.returncode == 0
+    assert "1 added" in r.stdout
+
+
+def test_verify_links_json_contract(tmp_path):
+    b, a = _pair(tmp_path,
+                 "- [Alpha](alpha.md)\n- [Beta](beta.md)\n",
+                 "- [Alpha](alpha.md)\n")
+    r = _bare("--verify-links", b, a, "--json")
+    assert r.returncode == 1
+    d = json.loads(r.stdout)
+    assert d["ok"] is False
+    assert d["lost"] == ["beta.md"]
+    assert d["before"]["links"] == 2 and d["after"]["links"] == 1
+
+
+def test_verify_links_needs_no_store_but_reports_an_unreadable_file(tmp_path):
+    r = _bare("--verify-links", str(tmp_path / "missing.md"), str(tmp_path / "also-missing.md"))
+    assert r.returncode == 3                          # UNREACHABLE, same class as an unreadable store
+    assert "cannot read" in r.stderr
+
+
+def test_verify_links_requires_two_paths(tmp_path):
+    r = _bare("--verify-links", str(tmp_path / "one.md"))
+    assert r.returncode == 2
+    assert "two paths" in r.stderr
+
+
+# --------------------------------------------------------------------------------------------
+# The irreducible floor: telling "compress harder" apart from "this cannot be compressed".
+# --------------------------------------------------------------------------------------------
+
+def test_lint_reports_an_unreachable_target_as_unreachable(tmp_path):
+    # An index whose LINK MARKUP alone exceeds the byte target cannot be compressed to it. Saying
+    # "compress" every run then means "delete knowledge", which is how a linter gets ignored.
+    entry = "- [{n}](a-rather-long-memory-note-filename-{n}.md)\n"
+    huge = "# index\n" + "".join(entry.format(n=i) for i in range(600))
+    store = _store(tmp_path, {"MEMORY.md": huge, "x.md": "x\n"})
+    out = _run(store, "--lint").stdout
+    assert "UNREACHABLE by compression" in out, out
+    assert "Demote entries" in out
+
+
+def test_lint_reports_remaining_hook_room_when_the_target_is_reachable(tmp_path):
+    # Over target, but the links are a small part of it: compression IS the answer here, and the
+    # message must say so rather than telling the reader to delete entries.
+    padded = "# index\n" + "".join("- [a](a.md) " + "x" * 400 + "\n" for _ in range(50))
+    store = _store(tmp_path, {"MEMORY.md": padded, "a.md": "x\n"})
+    out = _run(store, "--lint").stdout
+    assert "floor" in out and "for hooks" in out, out
+    assert "UNREACHABLE" not in out
+
+
+def test_lint_says_nothing_about_the_floor_when_under_target(tmp_path):
+    store = _store(tmp_path, {"MEMORY.md": "- [a](a.md) - hook\n", "a.md": "x\n"})
+    out = _run(store, "--lint").stdout
+    assert "floor" not in out
+
+
+def test_lint_floor_line_suppressed_when_the_index_has_no_links(tmp_path):
+    # A link-free index over the byte target is pure prose: the floor is 0 and "leaving 17500
+    # bytes per entry" over zero entries is arithmetic wearing a straight face. The plain
+    # byte-target breach still reports; only the floor line is withheld.
+    prose = "# index\n" + "".join("- plain prose entry " + "x" * 180 + "\n" for _ in range(100))
+    store = _store(tmp_path, {"MEMORY.md": prose, "a.md": "x\n"})
+    r = _run(store, "--lint")
+    assert r.returncode == 0
+    assert "headroom target" in r.stdout          # the byte breach itself is still reported
+    assert "floor" not in r.stdout
+
+
+def test_check_counts_a_size_target_breach_as_a_lint_finding(tmp_path):
+    # The narrower form of the original disagreement: an over-target but caveman-clean index used
+    # to print "memory OK: 18KB, 0 defects" with no note while --lint reported a target breach on
+    # the same file. The carried count covers everything --lint reports as a finding.
+    entry = "- [a](a.md) " + "x" * 180 + "\n"     # < 260 chars: caveman-clean
+    big = "# index\n" + entry * 100                # > 17500 bytes, < 25000; < 140 lines
+    store = _store(tmp_path, {"MEMORY.md": big, "a.md": "x\n"})
+    r = _run(store, "--check")
+    assert r.returncode == 0                       # exit codes stay untouched: advisory
+    assert "0 defects" in r.stdout
+    assert "1 lint findings" in r.stdout, r.stdout
+
+
+def test_verify_links_refuses_when_it_recognised_nothing(tmp_path):
+    # THE SCOPE CHANGE THIS TEST ASKED FOR. It previously pinned the blind spot as an exit-0
+    # "all 0 link targets preserved", with a comment saying a change here must be deliberate.
+    # This is that change: STATING the count was not enough, because the STATUS still said
+    # success. A hook, a CI job or an agent reads the exit code, not the prose, and got the same
+    # 0 whether 197 targets were verified or none.
+    b, a = _pair(tmp_path,
+                 "- [[alpha]] - hook\n- [[beta]] - hook\n",
+                 "- [[alpha]] - hook\n")
+    r = _bare("--verify-links", b, a)
+    assert r.returncode == 4, (r.returncode, r.stdout, r.stderr)
+    assert "INSUFFICIENT" in r.stdout
+    assert "NOT a pass" in r.stdout
+
+
+def test_verify_links_refuses_when_an_unread_shape_is_present(tmp_path):
+    # THE GRADUATED CASE, which refusing only at zero left wide open. One inline link plus a
+    # hundred wikilinks: delete all hundred and the inline-only reader reported
+    # "all 1 link targets preserved", exit 0. Coverage is not a threshold on how many were read -
+    # it is whether anything was present that this reader was not asked to read.
+    b, a = _pair(tmp_path,
+                 "- [keep](keep.md)\n" + "".join(f"- [[note-{i}]]\n" for i in range(100)),
+                 "- [keep](keep.md)\n")
+    r = _bare("--verify-links", b, a)
+    assert r.returncode == 4, (r.returncode, r.stdout)
+    assert "INSUFFICIENT" in r.stdout
+    assert "wikilink" in r.stdout          # names what it could not read
+
+
+def test_verify_links_a_real_loss_outranks_a_coverage_complaint(tmp_path):
+    # 1 and 4 need opposite responses, and when both apply the LOSS is the more urgent fact:
+    # a caller must not be told "widen your reader" when a pointer has actually gone.
+    b, a = _pair(tmp_path, "- [a](a.md)\n- [b](b.md)\n- [[w]]\n", "- [a](a.md)\n- [[w]]\n")
+    r = _bare("--verify-links", b, a)
+    assert r.returncode == 1, (r.returncode, r.stdout)
+    assert "b.md" in r.stdout
+
+
+def test_verify_links_reads_wikilinks_when_asked(tmp_path):
+    # The same pair the old test used, now actually verifiable rather than merely counted.
+    b, a = _pair(tmp_path,
+                 "- [[alpha]] - hook\n- [[beta]] - hook\n",
+                 "- [[alpha]] - hook\n")
+    r = _bare("--verify-links", b, a, "--ref-shape", "wikilink")
+    assert r.returncode == 1, (r.returncode, r.stdout)
+    assert "beta" in r.stdout
+
+
+def test_verify_links_shapes_are_deduplicated(tmp_path):
+    # Repeating or overlapping shapes inflated every count: each target came back twice, so one
+    # lost target was reported as two and the JSON `links` figure doubled.
+    b, a = _pair(tmp_path, "- [[alpha]]\n- [[beta]]\n", "- [[alpha]]\n")
+    r = _bare("--verify-links", b, a, "--ref-shape", "wikilink,wikilink", "--json")
+    assert r.returncode == 1
+    payload = json.loads(r.stdout)
+    assert payload["before"]["links"] == 2, payload
+    assert payload["lost"] == ["beta"], payload
+    assert payload["shapes"] == ["wikilink"], payload
+
+
+def test_verify_links_refuses_a_repeated_ref_shape(tmp_path):
+    # Last-wins would SILENTLY NARROW coverage, which is precisely what this change exists to
+    # stop. Refuse instead of quietly reading less than the caller asked for.
+    b, a = _pair(tmp_path, "- [[alpha]]\n", "- [[alpha]]\n")
+    r = _bare("--verify-links", b, a, "--ref-shape", "wikilink", "--ref-shape", "inline")
+    assert r.returncode == 2
+    assert "more than once" in r.stderr
+
+
+def test_verify_links_options_are_refused_outside_verify_links(tmp_path):
+    # A flag silently ignored in four other modes is the same defect as `--lnt` printing a
+    # healthy report: the output looks like an answer to the question you asked.
+    for extra in (["--ref-shape", "wikilink"], ["--allow-insufficient"]):
+        r = _bare("--lint", *extra)
+        assert r.returncode == 2, (extra, r.returncode, r.stdout, r.stderr)
+        assert "applies only to --verify-links" in r.stderr
+
+
+def test_verify_links_allow_insufficient_waives_the_gate_not_the_fact(tmp_path):
+    # The opt-out silences the GATE. It must not rewrite the OBSERVATION: the field whose whole
+    # purpose is "a consumer that cares about coverage reads this" reported false on a file where
+    # nothing had been recognised.
+    b, a = _pair(tmp_path, "- [[alpha]] - hook\n", "- [[alpha]] - short\n")
+    r = _bare("--verify-links", b, a, "--allow-insufficient", "--json")
+    assert r.returncode == 0
+    payload = json.loads(r.stdout)
+    assert payload["insufficient"] is True, payload
+    assert payload["allow_insufficient"] is True, payload
+
+
+def test_verify_links_refuses_an_unknown_ref_shape(tmp_path):
+    # A typo'd shape must not fall back to the default: that is the vacuous pass in a new costume,
+    # with the caller believing it asked for more coverage than it got.
+    b, a = _pair(tmp_path, "- [a](a.md)\n", "- [a](a.md)\n")
+    r = _bare("--verify-links", b, a, "--ref-shape", "inlien")
+    assert r.returncode == 2
+    assert "unknown reference shape" in r.stderr
+
+
+def test_verify_links_json_reports_insufficient_without_moving_ok(tmp_path):
+    # `ok` keeps meaning "nothing was lost", so an existing consumer is not silently re-pointed at
+    # a different question; coverage is a new, separate field.
+    b, a = _pair(tmp_path, "- [[alpha]]\n", "- [[alpha]]\n")
+    r = _bare("--verify-links", b, a, "--json")
+    assert r.returncode == 4
+    payload = json.loads(r.stdout)
+    assert payload["insufficient"] is True
+    assert payload["ok"] is True
+    assert payload["shapes"] == ["inline"]
+
+
+def test_verify_links_non_utf8_file_is_unreachable_not_a_verdict(tmp_path):
+    # A non-UTF-8 file used to traceback, and the interpreter's exit 1 read as "a link target was
+    # lost". Unreadable-for-any-reason is exit 3: no answer is available, so none is given.
+    bad = tmp_path / "bad.md"
+    bad.write_bytes(b"- [a](\xff\xfe.md)\n")
+    ok = tmp_path / "ok.md"
+    ok.write_text("- [a](a.md)\n", encoding="utf-8")
+    r = _bare("--verify-links", str(bad), str(ok))
+    assert r.returncode == 3, (r.returncode, r.stderr)
+    assert "cannot read" in r.stderr
+    assert "Traceback" not in r.stderr

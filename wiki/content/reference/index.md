@@ -115,6 +115,14 @@ tags:
 - **Already-linked is excluded in BOTH directions**, outbound and inbound. The gap is symmetric, and
   an engine that keeps suggesting what you already did teaches you to stop reading it. Links written
   as a stem, a title or an alias all resolve.
+- **Non-notes are never offered as targets.** Repo config, note templates and unprocessed import
+  dumps rank well for the same reason they are always wrong: they are long, generic, and share
+  vocabulary with everything. Measured on a real 3800-note collection, they were 30% of all
+  candidates (24 of 80) and held the three most-offered target slots. Worse than noise in one case:
+  a collection whose policy forbids referencing its own tooling from content notes was being handed
+  exactly that suggestion, note after note. Set `VAULT_UNLINKABLE` (comma-separated bare basenames,
+  or path prefixes ending in `/`) to match your collection; it REPLACES the default
+  (`CLAUDE.md,README.md,MEMORY.md,AGENTS.md,09 - Templates/,templates/`) rather than adding to it.
 - **It never writes a link.** Output is a candidate list with its evidence. A wrong link is worse
   than a missing one: a missing link is a gap someone may still find, a wrong one is an assertion the
   collection now makes.
@@ -495,9 +503,69 @@ tags:
   opposite stance words (always/never, prefer/avoid, ...). It is a narrowing pre-filter for a gated
   judge, the same deterministic-first shape as the tag reconcile fuzzy-gate, on memory files: the
   engine proposes candidates, never verdicts. (Roadmap R14.)
-- **Contract:** `--json`, `--check`, `--terse`, `--lint`, `--candidates`, `--today YYYY-MM-DD`.
+- **Compaction rail (since 2026-09-01):** `--verify-links BEFORE AFTER` compares two versions of an
+  index and exits `1` if any reference target was lost, naming each one (see the two bullets below
+  for coverage and shapes - a clean run is not the same as a verified one). It needs no store, so
+  it also works on an index kept elsewhere. The division is deliberate: **which hook survives a
+  compression is editorial** and no engine should arbitrate it, but **whether a pointer survived is
+  not a judgement**. An index is a link table, and a lost target removes a memory from reach while
+  the file still looks healthy and gets *smaller*, which reads as progress. Duplicate targets are
+  counted, not set-deduped, because a target listed twice and kept once has also lost a pointer.
+  Additions are reported and do not fail. Both files are read with the same eyes so the comparison
+  stays consistent. An unreadable or non-UTF-8 file exits `3` (unreachable), never a verdict.
+- **Coverage is a verdict, not a footnote (since 2026-09-09):** the result is `INSUFFICIENT`, exit
+  **`4`**, never `OK`, when BEFORE carries **no reference of the chosen shape** *or* carries
+  references of a shape you **did not ask for**. Either way this reader cannot vouch for the file.
+  Previously a zero-reference BEFORE printed `all 0 link targets preserved` and exited `0`: the
+  limitation was documented and **the exit code did not honour it**, so a hook, a CI job or an
+  agent saw success whether 197 targets were verified or none.
+  The second condition closes the graduated case, which refusing only at zero left wide open - one
+  inline link plus a hundred wikilinks reported `all 1 link targets preserved` after the hundred
+  were deleted. Coverage is deliberately **not a threshold** on how many were read (any number
+  would be arbitrary); it is the answerable question *are there references here I was not asked to
+  read*. The unread shapes and their counts are named in the output and in `unread_shapes` in the
+  JSON. `4` is distinct from `1` because the two need opposite responses - a bad edit to revert
+  versus a reader to widen - and **a real loss outranks a coverage complaint**, so `1` wins when
+  both apply. `--allow-insufficient` waives the **gate**, not the observation: the run exits `0`,
+  still says what it could not read, and `insufficient` stays `true` in the JSON.
+- **Reference shapes (since 2026-09-09):** `--ref-shape LIST` selects what counts as a reference -
+  `inline` (default, `[text](target)`, images included) and `wikilink` (`[[target]]`,
+  `[[target|label]]`). The default is unchanged, so no existing caller moves. Shapes are
+  de-duplicated, an unknown shape is refused (exit `2`) rather than falling back to the default,
+  and **repeating the flag is refused** rather than last-wins - a silently narrowed reader is the
+  vacuous pass in a new costume. Both options apply only to `--verify-links` and are refused in
+  other modes rather than ignored.
+  **There is no `path` shape, deliberately.** A draft added one for instruction files and runbooks
+  and it matched ordinary prose: `and/or`, `TCP/IP`, `24/7`, `km/h`, `he/she`, `N/A`, `CI/CD`,
+  `client/server`, `pass/fail`, `cost/benefit` and `2/3` all read as references, so a prose rewrite
+  "loses" them and fails the gate - refusing the editorial edits this rail exists to permit. It
+  also truncated paths containing spaces, folded a trailing sentence period into the target,
+  reduced Windows paths to a basename, and could not see a non-ASCII path at all. A path shape is
+  still worth having; it needs its own issue and those counter-examples as acceptance criteria.
+  Still invisible to every shape: reference-style links (`[text][ref]`) and links whose display
+  text contains `]`; a `)` inside a target ends it; links inside fenced code blocks ARE counted.
+- **Honest summaries (since 2026-09-01):** `--check` and `--terse` carry the `--lint` finding count
+  (`0 defects, 8 lint findings`): caveman shape findings plus size-target breaches, which is
+  everything `--lint` reports as a finding. They previously reported only the defects they counted,
+  so `--check` printed `memory OK: 21KB, 0 defects` on a file for which `--lint` printed two cap
+  breaches and 17 findings. Exit codes are unchanged: index shape stays advisory, because it is an
+  editorial call. A health line may not claim clean while a sibling disagrees, which is a separate
+  question from what it is entitled to fail on.
+- **Reachability of the byte target (since 2026-09-01):** when over the byte target, `--lint` also
+  reports the **link-markup floor** and either the remaining per-entry hook room or
+  `UNREACHABLE by compression`. A 188-link index carries roughly 14KB of link markup before a word
+  of hook text, so a 17.5KB target leaves about 19 characters per entry; past that point "compress"
+  means "delete knowledge", and a linter that says it every run is a linter that gets switched off.
+  Demotion to an `archive-*` index is the lever there, and it is the operator's call.
+- **Contract:** `--json`, `--check`, `--terse`, `--lint`, `--candidates`,
+  `--verify-links BEFORE AFTER`, `--ref-shape LIST`, `--allow-insufficient`,
+  `--today YYYY-MM-DD`, `--help`. Unknown options are **refused**
+  (exit 2) rather than ignored: `--lnt` used to fall through and print a full, healthy-looking
+  default report, and `--help` did the same. The last two apply only to `--verify-links` and are
+  refused elsewhere, for the same reason.
 - **Audit (capability):** append-only, hash-chained log (not git - see [[explanation/index]]).
-- **Env:** `CLAUDE_MEMORY_DIR`, optional `VAULT_INBOX_DIR`, `VAULT_ROOT`.
+- **Env:** `CLAUDE_MEMORY_DIR`, optional `VAULT_INBOX_DIR`, `VAULT_ROOT`. `--verify-links` and
+  `--help` need none of them.
 
 ### `registry-generate`
 - **compute x effect:** deterministic x read-only
@@ -506,6 +574,179 @@ tags:
   hand-maintained. Engines without a header are listed as the classification backlog.
 - **Contract:** `--json`, `--write` (writes the registry doc; prints to stdout otherwise).
 - **Env:** `HARNESS_ROOT` (defaults to the repo root).
+
+### `gate-liveness`
+- **compute x effect:** deterministic x read-only
+- **What it does:** proves the OTHER gates still fire, by making each catch a planted fault and
+  asserting it refuses AND names the subject. A gate that has never been observed to refuse is not
+  known to work: every clean run it produces is consistent with "checked and found nothing" and with
+  "did not check", and the operator cannot tell those apart.
+- **Why it exists:** five defects in one week were gates that had stopped being REACHABLE, not
+  detectors with logic bugs. A term list annotated per its own auditor's requirement, which the
+  gate's parser then compiled into every pattern and killed them all. A severity list keyed on a
+  string the code never emits. An auditor never wired to its config in one deployment. A roll-up
+  counting skips as passes. Forked engines drifted behind upstream, erroring never. Unit tests saw
+  none of them, because a unit test constructs the world the gate expects and each of these was a
+  change to that world.
+- **UNPROVEN IS NOT PASSING.** A gate with no declared canary is reported as UNPROVEN and counted
+  separately, by name. A liveness harness that quietly skipped what it could not test would be the
+  exact defect it exists to find.
+- **Four outcomes, because refusing is only half the job:** `LIVE` (refused and named its subject),
+  `DEAD` (saw the fault and did not refuse), `MUTE` (refused but named nothing an operator could act
+  on), `ERROR` (engine or fixture missing, which proves nothing and must not read as proof).
+- **The gate list is read from the engines**, not from a hand-maintained roster, because a list of
+  what needs proving is one more thing that can fall behind what exists.
+- **Contract:** `--manifest` (canary declarations), `--fixtures` (planted-fault root), `--check`
+  (exit 1 if any declared canary fails), `--json`.
+- **Exit:** `0` every declared canary fired correctly, `1` a gate failed to fire or fired mute,
+  `2` NOT CONFIGURED (no manifest).
+
+### `graph`
+- **compute x effect:** deterministic x read-only
+- **What it does:** reads the note link graph and derives relatedness from it. A linked-note vault
+  is already a hand-built semantic network: every wikilink is a person asserting two things belong
+  together, and the display text of a piped link is the surface form they reached for in context.
+  Subcommands: `build`, `related`, `neighbors`, `stats`, `surfaces`.
+- **The layer boundary, which is the load-bearing constraint:** the graph is authoritative for
+  RELATEDNESS, useful for SURFACE FORMS, and must never be asked whether an identifier EXISTS.
+  Measured on the reference vault it covers 68 percent of a curated entity register and 3.7 percent
+  of the authoritative identifier list, so a consumer reading "no node" as "no such thing" would be
+  wrong 96 percent of the time. Nothing it emits asserts nonexistence and the artifact schema has no
+  field capable of saying it. A shape may find candidates, a graph may find candidates, only an
+  index may confirm them.
+- **Refusal is a result, and this is the part that matters.** `unlinked` (one side has no inbound
+  links, so no evidence either way), `insufficient` (support below `--k_min`) and `none` (adequate
+  support and genuinely no shared neighbour, which is an ANSWER) are three different states. The
+  first two return no score at all rather than a low one. On the reference vault 47 percent of notes
+  have no resolved link and a third of scorable hub pairs share no inbound neighbour, so collapsing
+  these into 0.0 would report confident ignorance across half the vault. The verdict travels with
+  the score and a consumer reading only the number reintroduces the failure.
+- **The measure:** Milne and Witten 2008, the Wikipedia Link-based Measure, over in-link sets, with
+  context-weighted co-citation as a secondary for tie-breaking. Rejected: embedding similarity
+  (nondeterministic, model-dependent, and it would send content off the machine), SimRank and
+  iterative path measures (superlinear, hub-amplifying, unverifiable by hand), raw Jaccard on
+  out-links (the naive measure hub bias destroys).
+- **Hub bias is defended against, not assumed away.** The measure's log normalisation discounts
+  large in-sets; co-citation weights a citing note by log(N/out-degree); notes typed `moc`, `spine`
+  or `index` are excluded as evidence CONTEXTS while staying queryable as targets, because a map of
+  content linking to two hundred things says almost nothing by co-citing two of them. Every build
+  prints its top 20 inbound nodes so a reader can see whose gravity is in play.
+- **The feedback loop is broken deliberately.** Tools write notes, notes carry links, links become
+  weights, weights feed the tools. Every edge carries `human`, `tool` or `mixed` provenance from
+  `--tool-source` and `--tool-dir`, and `--human-only` computes from human-authored edges alone.
+  Classification is conservative: only positively identified tool provenance is excluded, so an
+  error shrinks the tool set rather than discarding human evidence, and the three counts are
+  reported so the error has a visible size.
+- **UNPROVEN is not passing.** Declare pairs with `--canary` and every build re-checks them; a build
+  where every declared pair returns `unlinked` or `insufficient` FAILS, because a measure that
+  cannot fire looks exactly like a measure finding nothing. With no canary the build says so.
+- **It never writes a note.** `surfaces` reports link display text that is declared nowhere as a
+  PROPOSAL. On the reference vault that is 830 forms a person wrote in context and no register
+  reads.
+- **Coverage is accounted for:** the card and link ledgers balance (`scope == examined + skipped`).
+  On a `--include` build, targets outside the chosen scope are typed LIMIT, not DECLINED: raising
+  the scope resolves them, and typing them as gaps reported 786 out-of-scope links as broken ones.
+- **It reports its own age, because derived data rots while its source moves on.** Every query
+  prints the artifact's build stamp and age, and past `--max-age` days (default 7, matching the
+  maintenance cadence) it prints STALE and says to rebuild. A warning rather than a refusal:
+  a week-old score is degraded evidence, not wrong evidence, and an engine that refused would
+  simply be routed around. What must not happen is a number quoted with no indication of age.
+  A canary naming a note that is no longer in the graph reports `dangling`, which means the
+  canary needs updating after a rename, NOT that the measure broke; the two need opposite
+  responses, and a dangling pair is excluded from the cannot-fire conclusion.
+- **Contract:** `--vault`, `--artifact`, `--k_min` (support floor, default 3), `--related-at`
+  (score threshold), `--human-only`, `--max-age` (days before the artifact reports stale),
+  `--json`; `build` takes `--include` (repeatable, scopes the
+  build), `--out`, `--cache`, `--canary`, `--refresh` (ignore the card cache), `--force` (replace an
+  artifact from a different invocation), `--tool-source` and `--tool-dir` (repeatable, edge
+  provenance); `neighbors` and `surfaces` take `--limit`, and `surfaces` takes `--min-count` (occurrences
+  before a form is proposable, default 2: a form seen once is as likely a turn of phrase as a
+  name).
+- **Exit:** `0` clean, `1` a canary failed or the artifact guard refused an overwrite, `2` NOT
+  CONFIGURED (no vault, or no artifact for a query), `3` UNREACHABLE (a named input is missing).
+
+### `pattern-liveness`
+- **compute x effect:** deterministic x read-only
+- **What it does:** proves each PATTERN can still match, by making it find a planted token. Where
+  `gate-liveness` proves a gate can refuse, this proves a pattern can match, and the hole is the same
+  one a level down: a detector whose patterns are blind returns zero findings, and zero findings is
+  precisely what a healthy subject looks like.
+- **Why it exists:** a set of identifier patterns was anchored `\bCODE\b`, which is the obvious way
+  to write it and is wrong for the text it was aimed at. `\b` counts underscore as a WORD CHARACTER,
+  so `\bCODE\b` cannot match `PREFIX_CODE_Annex_v3.docx` at all, and document exports carry their
+  identifiers in filenames far more reliably than in prose. Six collections returned zero identifiers
+  and every run exited clean. The same defect had already been written down once in that deployment
+  against a different pattern, and writing it down did not prevent the repeat, which is the argument
+  for a check instead of a note.
+- **Two context sets, and the split is the design:** MUST MATCH is the token beside a real separator
+  (space, `_`, `-`, `.`, `/`, bracket, quote, line edge); failing one means blind to a form the
+  subject actually takes. MUST NOT MATCH is the token glued to further alphanumerics, which is the
+  precision a word boundary was there for. Without the second set the check would approve deleting
+  the anchors, trading a blind spot for a flood of false candidates.
+- **The two failure modes are not equally severe.** BLIND fails the run; BROAD is reported and does
+  not, unless `--strict`. Blindness is silent, over-breadth is loud, and a gate noisy enough to be
+  switched off protects nothing.
+- **It does not guess.** A pattern whose literal core cannot be extracted conservatively is DECLINED
+  and counted, never silently passed: declined means unchecked, not clean. Answer one with
+  `--example NAME=TOKEN`. Anchors embedded in a larger alternation are found and checked
+  individually, because real pattern sets are alternations rather than bare literals, and requiring
+  whole-pattern extraction reached only 20 of 60 rules in one measured set.
+- **The over-broad half is skipped for variable-length shapes,** and says so. Gluing a character to
+  a shape's own probe can produce another VALID INSTANCE of that shape rather than evidence of a
+  missing boundary, and asserting otherwise makes the check the thing that is wrong.
+- **Contract:** `--config` (pattern-set file, repeatable), `--key` (dotted key of the set inside it),
+  `--scan` (source file to scan for anchored pattern literals, repeatable), `--pattern` (check one
+  directly), `--example` (`NAME=TOKEN`, brings a declined pattern into scope), `--new-only` (with
+  `--scan`, report only findings on lines this edit added, for hook use), `--suggest` (print a
+  repaired pattern), `--strict` (fail on over-broad too), `--json`, `--quiet`.
+- **Exit:** `0` no blind pattern, `1` at least one pattern cannot match its own token, `2` NOT
+  CONFIGURED (no `--config`, `--scan` or `--pattern`), `3` UNREACHABLE (a named input could not be
+  read).
+
+### `skill-refs-lint`
+- **compute x effect:** deterministic x read-only
+- **What it does:** checks that every repo path a SKILL DEFINITION names actually exists. Skill files
+  are instructions executed by an agent that cannot verify them first, so a dead reference does not
+  produce an error: the agent improvises around it, and the operator reads the result as a reasoning
+  failure rather than a missing file. This is the wiki-coverage gate applied one layer out, on the
+  principle that prose an agent executes is code.
+- **Why it exists:** measured on a real suite, one skill referenced seven paths and **four were
+  absent** (a playbook copy, a directory of fillable templates, two batch scripts). Elsewhere a
+  fallback instruction pointed at a directory renamed months earlier, and a skill told sessions to
+  run a preflight script that deployment did not have.
+- **Precision is the hard part, not detection.** The first version flagged 80 of 107 references and
+  was therefore useless: a gate that is 75% noise gets switched off, which is worse than no gate.
+  Slash commands (`/ingest`), bare extensions (`.json`), conceptual hierarchies
+  (`notebook/section/title`), globs, placeholders and prose fragments are all excluded by name, and a
+  bare filename resolves anywhere in the repo because naming a file by name is not a path error.
+- **Deliberate examples are exempt**, so a skill documenting what a path USED to be does not fail its
+  own gate: append `<!-- skill-refs: example -->` to the line.
+- **Contract:** `--skills-dir` (repeatable), `--root`, `--check` (exit 1 on any missing reference),
+  `--json`.
+- **Exit:** `0` all references resolve, `1` at least one missing (with `--check`), `2` NOT CONFIGURED
+  (no skills directory found; "nothing to check" must never read as "everything is fine").
+- **Env:** `SKILL_REFS_DIRS` (comma-separated), `VAULT_ROOT`.
+
+### `obsidian-preflight`
+- **compute x effect:** deterministic x read-only
+- **What it does:** answers one question before anything shells out to the Obsidian CLI: is a GUI
+  instance actually running. It matters because the `obsidian` on PATH **is** the Obsidian Electron
+  binary, so with no instance running a "CLI call" does not fail fast, it **boots the whole app**.
+  To a scheduled job or an agent that reads as a hang rather than an error, and it was the root
+  cause of a long run of silent stalls in a consumer's nightly maintenance.
+- **A gate, not a health check.** Outside the `doctor` composition on purpose: `doctor` reports on
+  the state of a collection, this reports on whether a specific call is safe to make. Exit `1` means
+  "do not call the CLI", never "your vault is unhealthy".
+- **It never invokes the CLI**, which would defeat the point. A process-table check, stdlib only,
+  well under a second.
+- **The mode is bimodal and both halves matter.** `MODE=ipc-ok` means the CLI is usable but BULK
+  WRITES are not, because a running instance has a live linter that rewrites externally-written
+  frontmatter. `MODE=gui-closed` is the inverse. In either mode one of the two is unsafe, so the
+  answer is never simply "good" or "bad".
+- **Contract:** `--quiet` (print only the `MODE=` line, suppressing the guidance comments).
+- **Exit:** `0` safe to call the CLI, `1` do not call it (use the headless engines, or skip the step
+  and say so in the output).
+- **Env:** `CLAUDE_HARNESS_DIR` (only to name the headless fallback paths in the guidance text).
 
 ### `egress-gate`
 - **compute x effect:** deterministic x read-only

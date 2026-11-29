@@ -332,6 +332,57 @@ class VaultIndex:
                     self.phrase2notes[phrase.lower()].add(nid)
             for t in tokens(" ".join([c["title"], c["stem"]] + c["aliases"])):
                 self.token2notes[t].add(nid)
+        # ---- substring gates: the difference between scanning the vocabulary and looking it up ----
+        # `correlate` used to test EVERY phrase and EVERY tag against every item: measured at 2,676
+        # substring scans plus 924 regex searches per item, which over a 4,627-message corpus is 12.4
+        # million substring tests and 4.3 million regex searches, and accounted for most of the
+        # engine's runtime.
+        #
+        # A character trigram is a SAFE gate for a substring test: if `phrase in hay` then every
+        # trigram of the phrase is also in hay, so a phrase whose gate trigram is absent cannot
+        # possibly match and can be skipped without testing it. The converse does not hold, which is
+        # why the real test still runs on whatever passes the gate: the gate removes work, never
+        # results.
+        #
+        # A TOKEN gate would have been faster to write and wrong: `phrase in hay` is a substring
+        # test, so "widget prog" matches inside "widget programme" while the token "prog" never
+        # appears in the tokenised hay. That would have dropped real matches, and dropping a
+        # correlation silently is worse than the cost it saves.
+        #
+        # The gate chosen per phrase is its RAREST trigram across the whole vocabulary, so the
+        # candidate lists stay short where it matters.
+        gram_df = defaultdict(int)
+        for phrase in self.phrase2notes:
+            for g in {phrase[i:i + 3] for i in range(len(phrase) - 2)}:
+                gram_df[g] += 1
+        self.gate2phrases = defaultdict(list)
+        for phrase in self.phrase2notes:
+            grams = {phrase[i:i + 3] for i in range(len(phrase) - 2)}
+            if not grams:                                  # a phrase under 3 chars cannot be gated
+                self.gate2phrases[None].append(phrase)
+                continue
+            self.gate2phrases[min(grams, key=lambda g: (gram_df[g], g))].append(phrase)
+
+        # Tags get the same treatment plus one more saving: the pattern is compiled ONCE here rather
+        # than rebuilt from an f-string on every item, which `re`'s internal cache only partly hid.
+        # NOT lowercased, deliberately. The original searched `\b{re.escape(t)}\b` against a
+        # lowercased hay, so a tag carrying any uppercase could never match. Lowercasing here would
+        # have made those tags start matching, which is a scoring change wearing an optimisation's
+        # clothes. Gating on the tag's own casing reproduces the old behaviour exactly: an uppercase
+        # tag's trigrams are absent from the lowercased hay, so it is skipped, which is what "never
+        # matches" already meant.
+        tag_df = defaultdict(int)
+        live_tags = [t for t in self.tag2notes if t and len(t) > 3]
+        for t in live_tags:
+            for g in {t[i:i + 3] for i in range(len(t) - 2)}:
+                tag_df[g] += 1
+        self.gate2tags = defaultdict(list)
+        self.tag_re = {}
+        for t in live_tags:
+            self.tag_re[t] = re.compile(r"\b" + re.escape(t) + r"\b")
+            grams = {t[i:i + 3] for i in range(len(t) - 2)}
+            self.gate2tags[min(grams, key=lambda g: (tag_df[g], g))].append(t)
+
         self.n = max(1, len(cards))
         # Inverse document frequency: a token in almost every note tells you nothing.
         self.idf = {t: math.log(self.n / len(ns)) for t, ns in self.token2notes.items()}
@@ -513,10 +564,20 @@ def correlate(item, idx, top=3, register=None):
     # Two suppressions, in order: a name wholly contained in a longer matching name of the same note
     # ("widget prog" inside "widget programme") is the same match seen twice and scores nothing at
     # all; anything surviving that shares one budget, W_PHRASE_MAX.
+    # Gated: only phrases whose rarest trigram occurs in this item are tested at all. Each phrase
+    # lives in exactly one gate bucket, so there is nothing to deduplicate, and the `in hay_l` test
+    # below is the same test as before on whatever survives. See VaultIndex for why a trigram gate is
+    # safe here and a token gate is not.
+    hay_grams = {hay_l[i:i + 3] for i in range(len(hay_l) - 2)}
     phrase_hits = defaultdict(list)
-    for phrase, nids in idx.phrase2notes.items():
+    for gate in hay_grams:
+        for phrase in idx.gate2phrases.get(gate, ()):
+            if phrase in hay_l:
+                for nid in idx.phrase2notes[phrase]:
+                    phrase_hits[nid].append(phrase)
+    for phrase in idx.gate2phrases.get(None, ()):       # too short to gate; always tested
         if phrase in hay_l:
-            for nid in nids:
+            for nid in idx.phrase2notes[phrase]:
                 phrase_hits[nid].append(phrase)
     for nid, phrases in phrase_hits.items():
         # Longest first: the most specific name of the note is the one that earns full weight.
@@ -566,10 +627,11 @@ def correlate(item, idx, top=3, register=None):
             add(nid, pts, f"person '{part}'")
 
     # 5. Tags.
-    for t in idx.tag2notes:
-        if t and len(t) > 3 and re.search(rf"\b{re.escape(t)}\b", hay_l):
-            for nid in idx.tag2notes[t]:
-                add(nid, W_TAG, f"tag {t}")
+    for gate in hay_grams:
+        for t in idx.gate2tags.get(gate, ()):
+            if idx.tag_re[t].search(hay_l):
+                for nid in idx.tag2notes[t]:
+                    add(nid, W_TAG, f"tag {t}")
 
     ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
     candidates = [{"note": nid, "score": min(100, sc),

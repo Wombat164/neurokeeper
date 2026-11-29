@@ -13,6 +13,8 @@ ENFORCEMENT, and a limit re-implemented three times is a limit that will be appl
 """
 import os
 
+import _env
+
 try:
     import yaml
 except ImportError:                                     # pragma: no cover
@@ -36,7 +38,21 @@ class RegisterError(Exception):
 
 
 def register_path():
-    return os.environ.get("IDENTIFIER_REGISTER", "")
+    """The register path, or "" when the setting is unusable rather than merely absent.
+
+    A value carrying an unexpanded `${VAR}`, or naming a file that is not there, is treated as
+    unset. It used to be passed through to the loader, which then failed and left the caller
+    reporting an empty index. An empty index and a collection with no records look identical in
+    every downstream report. See issue #51.
+    """
+    # must_exist=False is deliberate and was learned by breaking a test. Two cases that look
+    # alike are not alike:
+    #   an unexpanded ${VAR}  -> the setting was never really made, so treat it as unset;
+    #   a real path that is not there -> the setting WAS made and is WRONG, and this module's
+    #   contract is that a register named and unusable raises rather than degrading to empty.
+    # Defaulting must_exist=True here silently converted the second case into the first, which is
+    # the very silent-empty-index failure issue #51 exists to prevent, introduced backwards.
+    return _env.env_path("IDENTIFIER_REGISTER", default="", must_exist=False) or ""
 
 
 class Register:

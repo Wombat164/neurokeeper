@@ -75,6 +75,9 @@ def main():
     # 95% of a vault is noise, and noise is why nobody reads the lint. Default stays true (report),
     # so existing schemas are unaffected.
     warn_missing = {ax: axes.get(ax, {}).get("recommended", True) for ax in ("note_type", "sphere")}
+    # Per-axis `exempt_note_types`: note types for which a missing axis is by design, not a finding
+    # (e.g. daily notes span every sphere). Present values are still validated.
+    exempt = {ax: set(axes.get(ax, {}).get("exempt_note_types", [])) for ax in ("note_type", "sphere")}
     vocab = {k: set(state.get(k, {}).get("values", [])) for k in ("status", "maturity", "horizon", "lang")}
     outbox_status = set(state.get("status", {}).get("outbox_values", []))
     known = flatten(sc.get("known_fields"))
@@ -105,7 +108,7 @@ def main():
             c["offvocab_note_type"] += 1; offvocab["note_type"][str(fm["note_type"])] += 1
             offvocab_files["note_type"].setdefault(str(fm["note_type"]), []).append(frel)
         if "sphere" not in fm:
-            if warn_missing["sphere"]:
+            if warn_missing["sphere"] and str(fm.get("note_type")) not in exempt["sphere"]:
                 c["missing_sphere"] += 1; files["missing_sphere"].append(frel)
         else:
             for x in (fm["sphere"] if isinstance(fm["sphere"], list) else [fm["sphere"]]):

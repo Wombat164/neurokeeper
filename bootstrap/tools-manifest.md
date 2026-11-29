@@ -16,6 +16,8 @@ rows are done by hand (see `RUNBOOK.md`). The engines themselves are cross-platf
 | GitLab CLI (glab) | 1.105 | private repos | `brew install glab` / GitLab release | `GLab.GLab` (verify) | headless |
 | gitleaks | 8.30 | secret-scan pre-commit gates | `brew install gitleaks` / GH release | scoop / GH release | headless |
 | pandoc | 3.10 | document render pipeline | `pandoc` / `brew install pandoc` | `JohnMacFarlane.Pandoc` | headless |
+| Everything (app + service) | 1.4.1 | optional (`bootstrap.ps1 -WithEverything`): instant file-name index of NTFS drives (Windows only); non-NTFS drives such as Google Drive letters only as configured folders | n/a | `voidtools.Everything` | headless(win) |
+| es (Everything CLI) | 1.1.1 | optional (`-WithEverything`): file-name search from any shell in well under a second (`es -path DIR PATTERN`); needs the Everything service | n/a | `voidtools.Everything.Cli` | headless(win) |
 | ripgrep (rg) | bundled | search (Claude Code bundles its own) | `ripgrep` | `BurntSushi.ripgrep.MSVC` | optional |
 | uv | 0.11 | fast python envs (optional) | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | `astral-sh.uv` | optional |
 | PowerShell 7 | 7.6 | shell on Windows; optional on Linux | `brew install powershell` (optional) | `Microsoft.PowerShell` | headless(win) |

@@ -159,6 +159,13 @@ class Denylist:
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
+            # The trailing `# example:` comment is part of the denylist format (denylist-audit
+            # requires one per regex). Left in, it became part of every pattern, so no regex entry
+            # could ever match real text and the gate passed what it existed to block. Only
+            # `# example:` is stripped: a literal term may legitimately contain a bare '#'.
+            line = re.split(r"\s+#\s*example:", line, maxsplit=1)[0].strip()
+            if not line:
+                continue
             if line.startswith("regex:"):
                 expr = line[len("regex:"):]
                 try:

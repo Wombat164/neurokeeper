@@ -5,7 +5,9 @@
 # GUI + auth + Obsidian-plugin steps are MANUAL -- see RUNBOOK.md. Does NOT touch private/sensitive content.
 param(
   [string]$ReposFile = "$PSScriptRoot\repos.txt",
-  [string]$Root = "$env:USERPROFILE\Projects"
+  [string]$Root = "$env:USERPROFILE\Projects",
+  # Everything (voidtools) is an optional file-name index for Windows; nothing in the engines needs it.
+  [switch]$WithEverything = ($env:NEUROKEEPER_WITH_EVERYTHING -eq "1")
 )
 $ErrorActionPreference = "Stop"
 function Have($n) { [bool](Get-Command $n -ErrorAction SilentlyContinue) }
@@ -16,6 +18,13 @@ $pkgs = @{
   python="Python.Python.3.14"; git="Git.Git"; node="OpenJS.NodeJS"; gh="GitHub.cli";
   pandoc="JohnMacFarlane.Pandoc"; pwsh="Microsoft.PowerShell"; uv="astral-sh.uv"; rg="BurntSushi.ripgrep.MSVC"
 }
+# Everything is opt-in (-WithEverything or NEUROKEEPER_WITH_EVERYTHING=1): an operator convenience, not a
+# dependency. The service has no command on PATH, so its presence is checked through the service.
+if ($WithEverything) {
+  $pkgs["es"] = "voidtools.Everything.Cli"
+  if (Get-Service Everything -ErrorAction SilentlyContinue) { Write-Host "  ok  Everything" }
+  else { Write-Host "  installing Everything..."; Install-WingetPackage "voidtools.Everything" }
+} else { Write-Host "  skip Everything (opt-in: -WithEverything)" }
 foreach ($k in $pkgs.Keys) {
   if (Have $k) { Write-Host "  ok  $k" } else { Write-Host "  installing $k..."; Install-WingetPackage $pkgs[$k] }
 }

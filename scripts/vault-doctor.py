@@ -66,12 +66,18 @@ def _rejected_our_flags(stderr):
 
 
 def _version():
-    """neurokeeper version for the run-receipt: installed metadata, else pyproject, else 'unknown'."""
-    try:
-        from importlib.metadata import version
-        return version("neurokeeper")
-    except Exception:
-        pass
+    """neurokeeper version for the run-receipt: the version of the code that ACTUALLY RAN.
+
+    A pyproject.toml sitting beside this file means we are running from a checkout, and it wins over
+    installed distribution metadata. That order matters for exactly one case, which is the common
+    one during development: an EDITABLE install serves code straight from the checkout but keeps the
+    version recorded at `pip install` time, so bumping the version and running the engine produces a
+    receipt naming the PREVIOUS release while executing the new code. Observed doing precisely that.
+
+    The receipt exists to answer "what produced this report". A receipt that can name a version other
+    than the one that ran is worse than no receipt, because it is trusted. For a wheel install there
+    is no adjacent pyproject and the metadata is authoritative, so nothing changes there.
+    """
     try:
         pp = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pyproject.toml")
         with open(pp, encoding="utf-8") as fh:
@@ -79,6 +85,11 @@ def _version():
                 s = line.strip()
                 if s.startswith("version") and "=" in s:
                     return s.split("=", 1)[1].strip().strip('"').strip("'")
+    except Exception:
+        pass
+    try:
+        from importlib.metadata import version
+        return version("neurokeeper")
     except Exception:
         pass
     return "unknown"

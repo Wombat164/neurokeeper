@@ -22,3 +22,6 @@ bootstrap/repos.txt
 
 # uv resolves an ephemeral lock when it is used to run a dev tool; the project builds with hatch.
 uv.lock
+
+# Canary build output: derived, rebuilt by the liveness suite on every run.
+scripts/fixtures/canaries/graph/out/
