@@ -32,6 +32,15 @@ gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."
 ```
 This publishes the GitHub Release. CI (`ci`) runs on the tag; the wiki redeploys on any `wiki/**` change.
 
+## Bills of materials (automatic)
+
+Publishing a GitHub Release also runs the `boms` and `attach-boms` jobs of `release.yml` (not gated by
+`PYPI_ENABLE`): they attach `neurokeeper-X.Y.Z.sbom.cdx.json`, `.cbom.cdx.json` and `.aibom.cdx.json` (CycloneDX 1.6) to the
+release. Verify them with `python tools/bom.py verify DIR`. `python tools/bom.py check` (in CI) keeps the crypto and
+runtime-AI inventories complete; neurokeeper has none today, so no `docs/crypto.toml` or `docs/ai.toml` exists. The
+tools are in `requirements-release.txt` (hash-locked; regenerate it from `requirements-release.in` with
+`uv pip compile ... --universal --python-version 3.9 --generate-hashes`).
+
 ## Publish to PyPI (one-time setup, then automatic)
 
 > [!note] Distribution name: `neurokeeper` (verified free on PyPI)

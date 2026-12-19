@@ -6,6 +6,18 @@ Full per-release notes: https://github.com/Wombat164/neurokeeper/releases
 
 ## [Unreleased]
 
+### Added
+- **Every release carries three bills of materials** (CycloneDX 1.6): an SBOM of the wheel and its locked runtime
+  dependencies, a CBOM and an AIBOM. The release workflow builds them without a write token, verifies them with
+  `tools/bom.py verify`, and attaches them to the GitHub Release. neurokeeper uses SHA-256 only as a content hash and
+  calls no AI service, so the CBOM and AIBOM state that the product has none. `python tools/bom.py check` runs in CI so
+  that stays true (#88).
+
+### Changed
+- **Faster CI** (#88): hash-locked CI requirements with pytest-xdist (`-n auto --dist loadgroup`), pip cache, a timeout on
+  every job, superseded pull-request runs cancelled, and a small matrix on pull requests (each OS on Python 3.13, the 3.9
+  floor on Linux). Pushes to `main`, tags, the merge queue and the weekly schedule run the full matrix. Job names are unchanged.
+
 ## [0.12.1] - 2026-11-29
 
 ### Fixed
