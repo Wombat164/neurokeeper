@@ -16,9 +16,21 @@ ENGINE = os.path.join(HARNESS, "scripts", "selftest.py")
 REF_AUDIT = os.path.join(HARNESS, "scripts", "vault-ref-audit.py")
 
 
-def _run(*args):
-    return subprocess.run([sys.executable, ENGINE, *args], capture_output=True, text=True,
+def _run(*args, engine=ENGINE):
+    return subprocess.run([sys.executable, engine, *args], capture_output=True, text=True,
                           cwd=HARNESS, timeout=180)
+
+
+def _sandbox(tmp_path):
+    """A private copy of scripts/ and selftest/ (selftest.py resolves both relative to itself).
+
+    The blinding tests rewrite an engine; doing that to a copy keeps them from racing every other test
+    that runs the real engine, so the suite is safe under pytest-xdist.
+    """
+    ignore = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(os.path.join(HARNESS, "scripts"), tmp_path / "scripts", ignore=ignore)
+    shutil.copytree(os.path.join(HARNESS, "selftest"), tmp_path / "selftest", ignore=ignore)
+    return str(tmp_path / "scripts" / "selftest.py"), str(tmp_path / "scripts" / "vault-ref-audit.py")
 
 
 def test_all_fixtures_pass_as_shipped():
@@ -41,42 +53,34 @@ def test_every_fixture_has_both_halves():
 def test_blinding_a_detector_makes_the_selftest_fail(tmp_path):
     # THE test. Remove ref-audit's broken-link reporting and assert the selftest notices. Without
     # this, the selftest could be silently inert and every run would still say "alive".
-    backup = tmp_path / "ref-audit.bak"
-    shutil.copy2(REF_AUDIT, backup)
-    try:
-        src = open(REF_AUDIT, encoding="utf-8").read()
-        blinded = src.replace('"broken_links": broken_links,', '"broken_links": [],', 1)
-        assert blinded != src, "anchor for blinding not found; update this test with the engine"
-        open(REF_AUDIT, "w", encoding="utf-8").write(blinded)
+    engine, ref_audit = _sandbox(tmp_path)
+    src = open(ref_audit, encoding="utf-8").read()
+    blinded = src.replace('"broken_links": broken_links,', '"broken_links": [],', 1)
+    assert blinded != src, "anchor for blinding not found; update this test with the engine"
 
-        r = _run("--engine", "ref-audit")
-        assert r.returncode == 1, "selftest passed while the detector was blind"
-        assert "MISSED" in r.stdout
-    finally:
-        shutil.copy2(backup, REF_AUDIT)
+    # the sandbox copy is clean first, so the failure below is the blinding and not a broken fixture
+    assert _run("--engine", "ref-audit", engine=engine).returncode == 0
+    open(ref_audit, "w", encoding="utf-8").write(blinded)
 
-    # and it recovers, so the failure was the blinding rather than a broken fixture
-    assert _run("--engine", "ref-audit").returncode == 0
+    r = _run("--engine", "ref-audit", engine=engine)
+    assert r.returncode == 1, "selftest passed while the detector was blind"
+    assert "MISSED" in r.stdout
 
 
 def test_over_firing_detector_also_fails(tmp_path):
     # The other half. A detector that reports the CLEAN note as broken must fail too, otherwise
     # "it found the planted defect" proves nothing.
-    backup = tmp_path / "ref-audit2.bak"
-    shutil.copy2(REF_AUDIT, backup)
-    try:
-        src = open(REF_AUDIT, encoding="utf-8").read()
-        noisy = src.replace('"broken_links": broken_links,',
-                            '"broken_links": broken_links + [{"note": "x.md", "target": "real-target"}],', 1)
-        assert noisy != src
-        open(REF_AUDIT, "w", encoding="utf-8").write(noisy)
+    engine, ref_audit = _sandbox(tmp_path)
+    src = open(ref_audit, encoding="utf-8").read()
+    noisy = src.replace('"broken_links": broken_links,',
+                        '"broken_links": broken_links + [{"note": "x.md", "target": "real-target"}],', 1)
+    assert noisy != src
+    assert _run("--engine", "ref-audit", engine=engine).returncode == 0
+    open(ref_audit, "w", encoding="utf-8").write(noisy)
 
-        r = _run("--engine", "ref-audit")
-        assert r.returncode == 1, "selftest passed while the detector fired on a clean link"
-        assert "OVER-FIRED" in r.stdout
-    finally:
-        shutil.copy2(backup, REF_AUDIT)
-    assert _run("--engine", "ref-audit").returncode == 0
+    r = _run("--engine", "ref-audit", engine=engine)
+    assert r.returncode == 1, "selftest passed while the detector fired on a clean link"
+    assert "OVER-FIRED" in r.stdout
 
 
 def test_unknown_engine_is_not_a_silent_pass():
