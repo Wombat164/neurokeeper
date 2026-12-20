@@ -43,6 +43,8 @@ Canaries are declared in a manifest (`--manifest`, default `config.example/gate-
       fixture: skill-refs            # directory under the fixture root
       expect_exit: 1                 # what refusal looks like
       expect_names: ["ghost.sh"]     # substrings that MUST appear in the output
+      setup: [["git", "init", "-q"]] # optional: commands run first in a temporary copy of the fixture,
+                                     # for faults that live in git state ({fixture}, {root}, {python})
 
 Exit: 0 every declared canary fired correctly
       1 at least one gate FAILED to fire, or fired without naming its subject
@@ -51,8 +53,10 @@ Exit: 0 every declared canary fired correctly
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -87,15 +91,50 @@ def _gates_with_a_check():
     return out
 
 
+def _isolated_git_env():
+    """Setup commands must not depend on the machine: no global or system git config (signing, hooks, templates)."""
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_AUTHOR_NAME="canary", GIT_AUTHOR_EMAIL="canary@example.org",
+               GIT_COMMITTER_NAME="canary", GIT_COMMITTER_EMAIL="canary@example.org")
+    env.pop("GIT_DIR", None)
+    env.pop("GIT_WORK_TREE", None)
+    return env
+
+
 def run_canary(c, fixture_root, timeout=180):
-    """Run one gate against its planted fault. Returns (state, detail)."""
+    """Run one gate against its planted fault. Returns (state, detail).
+
+    A canary with `setup` gets a fresh temporary copy of its fixture (or an empty directory) and its setup
+    commands run there first: a fault that lives in git state (a hooksPath that resolves nowhere, a commit only
+    one machine holds) cannot be committed as a fixture, so it is planted at run time (#52).
+    """
+    if c.get("setup"):
+        with tempfile.TemporaryDirectory(prefix="canary-") as work:
+            src = os.path.join(fixture_root, c["fixture"]) if c.get("fixture") else None
+            if src:
+                if not os.path.isdir(src):
+                    return "ERROR", f"fixture directory missing: {src}"
+                shutil.copytree(src, work, dirs_exist_ok=True)
+            env = _isolated_git_env()
+            for cmd in c["setup"]:
+                argv = [str(a).replace("{fixture}", work).replace("{root}", ROOT).replace("{python}", sys.executable)
+                        for a in cmd]
+                r = subprocess.run(argv, cwd=work, env=env, capture_output=True, text=True, errors="replace")
+                if r.returncode != 0:
+                    # A setup that failed proves nothing about the gate: say so, never DEAD.
+                    return "ERROR", f"setup failed: {' '.join(argv)}: {(r.stderr or r.stdout).strip()[:200]}"
+            return _run_gate(c, work, timeout)
+    fixture = os.path.join(fixture_root, c["fixture"]) if c.get("fixture") else None
+    if fixture and not os.path.isdir(fixture):
+        return "ERROR", f"fixture directory missing: {fixture}"
+    return _run_gate(c, fixture, timeout)
+
+
+def _run_gate(c, fixture, timeout):
     gate, args = c.get("gate"), list(c.get("args") or ["--check"])
     script = os.path.join(HERE, c.get("engine") or f"{gate}.py")
     if not os.path.isfile(script):
         return "ERROR", f"engine file not found: {script}"
-    fixture = os.path.join(fixture_root, c["fixture"]) if c.get("fixture") else None
-    if fixture and not os.path.isdir(fixture):
-        return "ERROR", f"fixture directory missing: {fixture}"
 
     env = dict(os.environ)
     for k, v in (c.get("env") or {}).items():

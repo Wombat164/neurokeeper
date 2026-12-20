@@ -18,6 +18,18 @@ def test_kebabify_basic():
     assert vl.kebabify("Alpha – Beta") == "alpha-beta"          # en-dash collapsed
 
 
+def test_kebabify_folds_diacritics_instead_of_dropping_them():
+    """#85: 'réunion équipe' became 'runion-quipe', and two names could collapse to one slug."""
+    import _vault_lib as vl
+    assert vl.kebabify("réunion équipe") == "reunion-equipe"
+    assert vl.kebabify("café crème") == "cafe-creme"
+    assert vl.kebabify("Straße") == "strasse"
+    assert vl.kebabify("Ærøskøbing Łódź") == "aeroskobing-lodz"
+    assert vl.kebabify("ÉCOLE Noël") == "ECOLE-noel"              # an all-caps word stays an acronym after the fold
+    assert vl.kebabify("日本 notes") == "notes"                     # no ASCII form: dropped, as before
+    assert vl.kebabify(vl.kebabify("réunion équipe")) == "reunion-equipe"   # idempotent
+
+
 def test_kebabify_preserves_codes_and_acronyms():
     import _vault_lib as vl
     assert vl.kebabify("AB12 Dossier") == "AB12-dossier"        # dossier code preserved

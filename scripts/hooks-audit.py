@@ -32,12 +32,20 @@ What it reports:
   hookspath-missing core.hooksPath points at a directory that is not there, so NOTHING runs
   not-wired         the repo ships a hooks directory but hooksPath does not point at it
 
+And one note, advisory and never a finding (#83):
+
+  silent-failure    an agent-harness hook (.claude/settings*.json) written in Python whose broad `except` exits 0
+                    and says nothing: a guard that could not run looks exactly like one that found nothing. The fix
+                    is not to block but to say it: print one line such as `guard X could not run: <reason>`.
+
   hooks-audit.py --check     # exit 0 clean, 1 findings, 2 not a git repository
   hooks-audit.py --json
 """
 import argparse
+import ast
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -90,6 +98,68 @@ def delegates_to(path, hooks_path_cfg, name):
     code = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
     target = hooks_path_cfg.replace("\\", "/").rstrip("/") + "/" + name
     return len(code) == 1 and target in code[0].replace("\\", "/")
+
+
+HARNESS_SETTINGS = (".claude/settings.json", ".claude/settings.local.json")
+_PY_IN_COMMAND = re.compile(r"""["']?((?:\$\{?CLAUDE_PROJECT_DIR\}?[/\\])?[^\s"']+\.py)["']?""")
+_PROJECT_DIR = re.compile(r"^\$\{?CLAUDE_PROJECT_DIR\}?[/\\]")
+
+
+def _harness_hook_scripts(root):
+    """Python files named by the agent harness's configured hook commands, resolved against the repository."""
+    out = []
+    for rel in HARNESS_SETTINGS:
+        try:
+            with open(os.path.join(root, rel), encoding="utf-8") as f:
+                cfg = json.load(f)
+        except (OSError, ValueError):
+            continue
+        for groups in (cfg.get("hooks") or {}).values():
+            for group in groups if isinstance(groups, list) else []:
+                for hook in (group.get("hooks") or []) if isinstance(group, dict) else []:
+                    # The script is named in `command` ("python x.py") or as a whole `args` entry, which may
+                    # hold spaces ("C:/My Drive/x.py").
+                    named = [m.group(1) for m in _PY_IN_COMMAND.finditer(str(hook.get("command", "")))]
+                    named += [str(a) for a in hook.get("args") or [] if str(a).endswith(".py")]
+                    for name in named:
+                        path = _PROJECT_DIR.sub("", name)
+                        full = os.path.normpath(path if os.path.isabs(path) else os.path.join(root, path))
+                        if os.path.isfile(full) and full not in out:
+                            out.append(full)
+    return out
+
+
+def _is_silent_exit(stmt):
+    """pass, return, return 0/None, sys.exit(0), exit(0), os._exit(0): the handler ends quietly."""
+    if isinstance(stmt, ast.Pass):
+        return True
+    if isinstance(stmt, ast.Return):
+        return stmt.value is None or (isinstance(stmt.value, ast.Constant) and stmt.value.value in (0, None))
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+        fn = stmt.value.func
+        name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+        args = stmt.value.args
+        return name in ("exit", "_exit") and (not args or (isinstance(args[0], ast.Constant)
+                                                           and args[0].value in (0, None)))
+    return False
+
+
+def silent_failures(path):
+    """Lines of broad `except` handlers (bare, Exception, BaseException) whose whole body ends quietly."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read(), filename=path)
+    except (OSError, SyntaxError, ValueError):
+        return []
+    lines = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ExceptHandler):
+            continue
+        t = node.type
+        broad = t is None or (isinstance(t, ast.Name) and t.id in ("Exception", "BaseException"))
+        if broad and node.body and all(_is_silent_exit(b) for b in node.body):
+            lines.append(node.lineno)
+    return sorted(lines)
 
 
 def audit(root):
@@ -153,6 +223,14 @@ def audit(root):
                                  "detail": f"the repo ships hooks in {cand} and core.hooksPath is "
                                            f"{hooks_path_cfg or 'unset'}, so they do not run here. "
                                            f"Wire with: git config core.hooksPath {cand}"})
+    # Advisory (#83): a harness guard that swallows its own failure reads as a clean result. Never a gate.
+    for script in _harness_hook_scripts(root):
+        for line in silent_failures(script):
+            info.append({"state": "silent-failure", "hook": os.path.relpath(script, root).replace(os.sep, "/"),
+                         "path": script, "line": line,
+                         "detail": f"line {line}: a broad except exits 0 and says nothing, so a guard that could "
+                                   "not run looks like one that found nothing. Keep exit 0, but print one line "
+                                   "first, e.g. 'guard X could not run: <reason>'"})
     return {"root": root, "hooks_path_config": hooks_path_cfg or None,
             "effective_hooks_dir": effective, "findings": findings, "info": info}
 

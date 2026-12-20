@@ -16,7 +16,18 @@ ENGINE = os.path.join(HARNESS, "scripts", "custody-audit.py")
 
 
 def _git(root, *args):
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    """A setup command that fails must fail the test here, not later as an engine assertion (#79)."""
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    assert r.returncode == 0, f"fixture: git {' '.join(args)} failed: {r.stderr.strip()}"
+    return r
+
+
+def _as_if_pushed(root, bare):
+    """The remote-tracking ref a push would leave, without a push: a local-path push spawns sh.exe, which managed
+    Windows machines may block (#79)."""
+    _git(root, "remote", "add", "origin", str(bare))
+    branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    _git(root, "update-ref", f"refs/remotes/origin/{branch}", "HEAD")
 
 
 def _repo(tmp_path):
@@ -122,8 +133,7 @@ def test_unpushed_commits_are_found(tmp_path):
     r = _repo(tmp_path)
     bare = tmp_path / "remote.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], capture_output=True)
-    _git(r, "remote", "add", "origin", str(bare))
-    _git(r, "push", "-q", "origin", "HEAD")
+    _as_if_pushed(r, bare)
     (r / "kept.md").write_text("more\n", encoding="utf-8")
     _git(r, "add", "-A")
     _git(r, "commit", "-qm", "local only")
@@ -134,8 +144,7 @@ def test_pushed_repo_is_clean(tmp_path):
     r = _repo(tmp_path)
     bare = tmp_path / "remote.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], capture_output=True)
-    _git(r, "remote", "add", "origin", str(bare))
-    _git(r, "push", "-q", "origin", "HEAD")
+    _as_if_pushed(r, bare)
     assert _states(r, _manifest(tmp_path, artifacts=[], remotes=["origin"])) == []
 
 

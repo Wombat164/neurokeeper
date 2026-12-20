@@ -14,6 +14,8 @@
 
 Reports (never mutates anything):
   broken_links   a wikilink / markdown-link / embed whose target resolves to no file
+  external_refs  a target outside the collection (URL, file:/// URI, UNC or drive path, other scheme): counted
+                 apart and by kind, never as broken, because this engine cannot know whether it resolves (#63)
   orphans        notes with ZERO inbound links
   dead_ends      notes with ZERO outbound links
   broken_canvas  a .canvas file-node pointing at a missing file
@@ -47,6 +49,7 @@ import json
 import os
 import re
 import sys
+from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _vault_lib import SCAN_EXCLUDE, VAULT  # noqa: E402
@@ -70,6 +73,25 @@ WALK_EXCLUDE = tuple(x for x in (os.environ.get("VAULT_REFAUDIT_EXCLUDE")
                                  or ".obsidian,.git,.trash,.claude,node_modules").split(",") if x)
 _MDLINK = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 _URI = re.compile(r"^[a-z][a-z0-9+.\-]*:", re.I)
+
+
+def _external_kind(target):
+    """What kind of target this engine can never resolve (#63): it lives outside the collection.
+
+    A link to a share that moved is still worth seeing, but it is not a defect this engine can assert,
+    so it is counted under its own name instead of inside broken_links.
+    """
+    t = (target or "").strip().replace("\\", "/")
+    low = t.lower()
+    if low.startswith(("http://", "https://")):
+        return "url"
+    if low.startswith("file:"):
+        return "file-uri"
+    if t.startswith("//"):
+        return "unc-path"
+    if re.match(r"^[a-z]:(/|$)", low):
+        return "drive-path"
+    return "other-uri"
 _FENCE = re.compile(r"```.*?```", re.S)
 _TILDE_FENCE = re.compile(r"~~~.*?~~~", re.S)
 # Inline code spans (CommonMark: a run of N backticks closed by a run of exactly N). A wikilink inside one is
@@ -86,6 +108,12 @@ SOURCE_EXCLUDE = tuple(x.strip().strip("/") for x in (_SRC_ENV.split(",") if _SR
 
 
 _WIKILINK_SPAN = re.compile(r"\[\[[^\[\]\n]*\]\]")
+
+
+def _by_folder(items):
+    """Count per top-level folder, largest first: where the actionable work is (#63)."""
+    c = Counter(x["note"].split("/", 1)[0] if "/" in x["note"] else "." for x in items)
+    return dict(sorted(c.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
 def _strip_inline_code(body):
@@ -291,7 +319,7 @@ def main():
         t = (target or "").strip().replace("\\", "/")
         if not t or t.startswith("#"):
             return "__external__"            # intra-doc anchor -- not a file ref, never "broken"
-        if _URI.match(t):
+        if _URI.match(t) or t.startswith("//"):     # a scheme, a drive letter, or a UNC path (#63)
             return "__external__"
         base = t.split("/")[-1]
         stem, ext = _split_target(base)
@@ -307,6 +335,7 @@ def main():
     inbound = {rp: 0 for rp in notes}
     outbound = {rp: 0 for rp in notes}
     referenced, broken_links = set(), []
+    external_refs = []             # targets outside the collection: counted apart, never "broken" (#63)
     headings_by_note = {}          # relpath -> (heading-slug set, block-id set), for anchor resolution
     anchor_links = []              # (source, resolved-note, anchor) for links carrying a #heading / #^block
 
@@ -330,7 +359,9 @@ def main():
             r = resolve(tgt)
             if r is None:
                 broken_links.append({"note": rp, "target": tgt})
-            elif r != "__external__":
+            elif r == "__external__":
+                external_refs.append({"note": rp, "target": tgt, "kind": _external_kind(tgt)})
+            else:
                 referenced.add(r)
                 if r in inbound:
                     inbound[r] += 1
@@ -429,6 +460,7 @@ def main():
 
         out = 0
         broken_links, n = _keep(broken_links, lambda x: x["note"]);        out += n
+        external_refs, _n = _keep(external_refs, lambda x: x["note"])      # informational: not counted as debt
         broken_canvas, n = _keep(broken_canvas, lambda x: x["canvas"]);    out += n
         broken_base, n = _keep(broken_base, lambda x: x["base"]);          out += n
         broken_anchors, n = _keep(broken_anchors, lambda x: x["note"]);    out += n
@@ -465,11 +497,16 @@ def main():
         "notes": len(notes), "files": len(all_files),
         "counts": {"sources": len(notes), "source_excluded": sum(1 for f in all_files if _source_excluded(f)
                                                                  and os.path.splitext(f)[1].lower() in NOTE_EXTS),
-                   "broken_links": len(broken_links), "broken_canvas": len(broken_canvas),
+                   "broken_links": len(broken_links), "external_refs": len(external_refs),
+                   "broken_canvas": len(broken_canvas),
                    "broken_base": len(broken_base), "broken_anchors": len(broken_anchors),
                    "orphans": len(orphans), "dead_ends": len(dead_ends), "isolated": len(isolated),
                    "orphan_media": len(orphan_media), "stem_collisions": len(stem_collisions)},
-        "broken_links": broken_links, "broken_canvas": broken_canvas, "broken_base": broken_base,
+        # Breakdowns stay out of `counts`, which consumers read as name -> number (#63).
+        "external_by_kind": dict(sorted(Counter(x["kind"] for x in external_refs).items())),
+        "broken_links_by_folder": _by_folder(broken_links),
+        "broken_links": broken_links, "external_refs": external_refs,
+        "broken_canvas": broken_canvas, "broken_base": broken_base,
         "broken_anchors": broken_anchors,
         "orphans": orphans, "dead_ends": dead_ends, "isolated": isolated, "orphan_media": orphan_media,
         "stem_collisions": stem_collisions, "scope": scope, "baseline": baseline_info,
@@ -489,7 +526,8 @@ def main():
             print(f"REF-AUDIT FAIL: {len(broken_canvas)} broken canvas, {len(broken_base)} broken base refs{extra}")
             sys.exit(1)
         print(f"ref-audit OK: 0 broken canvas/base refs ({len(notes)} notes; "
-              f"{len(broken_links)} unresolved links [informational], orphans {len(orphans)}, "
+              f"{len(broken_links)} unresolved links [informational], "
+              f"{len(external_refs)} external refs [outside the collection, not checkable], orphans {len(orphans)}, "
               f"dead-ends {len(dead_ends)}, orphan-media {len(orphan_media)})")
         sys.exit(0)
 
@@ -524,6 +562,14 @@ def main():
         print(f"    adoption: {net_new} new, {b['size']} baselined, {b['resolved']} resolved")
     _section("unresolved links (incl. intentional forward-links; informational)", broken_links,
              lambda b: f"{b['note']}  ->  {b['target']}")
+    if broken_links:
+        top = list(_by_folder(broken_links).items())[:8]
+        print("  by folder: " + ", ".join(f"{folder} {n}" for folder, n in top))
+    # #63: targets outside the collection are not broken links; they are a different population. Counted,
+    # named and listed by kind, so a reader sees the actionable number above and can still check these.
+    kinds = Counter(x["kind"] for x in external_refs)
+    print(f"\nexternal refs (outside the collection; this engine cannot check them): {len(external_refs)}"
+          + (" (" + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())) + ")" if kinds else ""))
     _section("broken canvas refs", broken_canvas, lambda b: f"{b['canvas']}  ->  {b['target']}", 15)
     _section("broken base refs", broken_base, lambda b: f"{b['base']}  ->  {b['target']}", 15)
     _section("broken anchors (file resolves, #heading/#^block does not; informational)", broken_anchors,

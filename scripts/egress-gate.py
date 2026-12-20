@@ -1,4 +1,15 @@
 #!/usr/bin/env python3
+# @capability:  egress-gate
+# @compute:     deterministic
+# @effect:      read-only
+# @engine:      scripts/egress-gate.py
+# @prompt:      (none)
+# @adapters:    cli, git-hook
+# @portability: L1a-generic
+# @forbidden:   n/a
+# @audit:       none
+# @status:      active
+# @doc:         skills/egress-gate/SKILL.md
 """egress-gate: block sensitive content at the moment it would leave the machine.
 
 ## Why this exists next to the gitleaks pre-push guard
@@ -329,6 +340,24 @@ def push_rev_args(stdin_text: str) -> list[str] | None:
     return ranges
 
 
+def units_tags(root: Path, stdin_text: str) -> list[tuple[str, str]]:
+    """An annotated tag carries a message and a tagger that leave with the push even when its commit is already on
+    the remote (#75): scan them like a commit's message and identity."""
+    out: list[tuple[str, str]] = []
+    for line in stdin_text.splitlines():
+        parts = line.split()
+        if len(parts) != 4 or parts[1] == ZERO_OID or not parts[0].startswith("refs/tags/"):
+            continue
+        if git("cat-file", "-t", parts[1], cwd=root).strip() != "tag":
+            continue                                   # a lightweight tag: only a name, and the commit is scanned
+        body = git("cat-file", "tag", parts[1], cwd=root)
+        head, _, message = body.partition("\n\n")
+        tagger = "\n".join(l for l in head.splitlines() if l.startswith("tagger "))
+        out.append((f"{parts[0]} <message>", message))
+        out.append((f"{parts[0]} <identity>", tagger))
+    return out
+
+
 def units_tree(root: Path, cfg: dict) -> list[tuple[str, str]]:
     cap = cfg["limits"]["max_blob_bytes"]
     out: list[tuple[str, str]] = []
@@ -490,11 +519,17 @@ def main(argv: list[str] | None = None) -> int:
             if args.staged:
                 units += units_staged(root, cfg)
             if args.push_stdin:
-                rev_args = push_rev_args(sys.stdin.read())
+                pushed = sys.stdin.read()
+                rev_args = push_rev_args(pushed)
                 if rev_args is None:
                     print("egress-gate OK: nothing to push")
                     return 0
-                units += units_range(root, rev_args, cfg)
+                pushing = units_range(root, rev_args, cfg) + units_tags(root, pushed)
+                if not pushing and not (args.staged or args.range or args.tree or args.file or args.text):
+                    # Every commit is already on the remote (a tag for a merged release, #75): nothing new leaves.
+                    print("egress-gate OK: nothing new to push (the commits are already on the remote)")
+                    return 0
+                units += pushing
             if args.range:
                 units += units_range(root, [args.range], cfg)
             if args.tree:
