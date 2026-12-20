@@ -11,16 +11,27 @@ OS-specific part is this bootstrap kit (`bootstrap.sh` for Linux/macOS, `bootstr
   re-entered at auth time (§3).
 
 ## 1. Toolchain + repos (auto)
+Linux / macOS:
 ```bash
 git clone https://github.com/Wombat164/neurokeeper        # or copy bootstrap/ across
 cp neurokeeper/bootstrap/repos.example.txt neurokeeper/bootstrap/repos.txt   # edit: your repo URLs
-# Linux / macOS:
 bash neurokeeper/bootstrap/bootstrap.sh neurokeeper/bootstrap/repos.txt ~/Projects
-# Windows:
-pwsh -File neurokeeper/bootstrap/bootstrap.ps1 -Root ~/Projects
 ```
+Windows: a bare Windows has no git and no PowerShell 7, and needs neither. Download the repository as a ZIP
+(GitHub: Code, Download ZIP), extract it to `%USERPROFILE%\Projects` and rename the folder `neurokeeper-main`
+to `neurokeeper`. Then, in an ordinary PowerShell window:
+```powershell
+cd $HOME\Projects\neurokeeper\bootstrap
+copy repos.example.txt repos.txt        # edit: your repo URLs (optional)
+powershell -ExecutionPolicy Bypass -File .\bootstrap.ps1 -Root $HOME\Projects
+```
+It installs winget first when it is missing (Windows Sandbox, a fresh install before the Store updates, some
+managed machines), installs from the winget source only, and checks every install. It ends with `DONE` (exit 0)
+only when python, git and node work; otherwise it lists what is missing with the command for each (exit 1).
+Run it again after fixing: it skips what is done.
+
 Installs the headless toolchain (see `tools-manifest.md`), Claude Code, pyyaml; clones every repo in
-`repos.txt`. Re-open the shell so PATH picks up Node/Python.
+`repos.txt`. Open a NEW shell afterwards so PATH picks up Node/Python.
 
 ## 2. Fill the gaps the bootstrap warned about (manual)
 Distro-specific: a current **Node** (nodesource/nvm — distro node is often too old for Claude Code),

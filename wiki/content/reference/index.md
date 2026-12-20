@@ -97,6 +97,28 @@ tags:
   `--cache`; `--stats` shows the parsed/cached split and `--refresh` ignores the cache.
 - **Env:** `VAULT_ROOT`, `VAULT_SCAN_EXCLUDE`. **Details:** `docs/engine-vault-correlate.md`.
 
+### `relink`
+- **compute x effect:** deterministic x mutating (dry run by default)
+- **What it does:** repairs wikilinks that `ref-audit` reports as broken when the note they meant
+  still exists under another name. In Obsidian a link does not resolve through `aliases:`, so a note
+  renamed from `Datacenter Strategy.md` to `datacenter-strategy.md` keeps its old name as an alias
+  while every `[[Datacenter Strategy]]` stays broken. `name-reconcile` prevents that for renames it
+  performs itself; `relink` repairs the ones that happened any other way.
+- **Matching:** first an exact (case-insensitive) match on another note's title or alias, then a
+  normalised match (case, punctuation, `--` separators, diacritics folded) on stem, title or alias.
+  A fix is made only when exactly ONE note matches; ambiguous and unmatched targets are reported,
+  never touched. It never invents a link and never picks between candidates.
+- **The rewrite keeps what the reader sees:** `[[Old Name]]` becomes `[[new-stem|Old Name]]`. An
+  existing display text, a `#heading` anchor, an embed `!` and the escaped pipe used inside tables are
+  kept; a link title wrapped across lines is collapsed. When the matched note's stem is not unique the
+  vault-relative path is written instead. Code fences, inline code and frontmatter are never touched;
+  markdown `[x](y.md)` links are counted, not rewritten.
+- **Contract:** dry run by default (per-target table, counts per rule, the ambiguous list); `--json`;
+  `--only <folder>` limits the SOURCE notes; `--apply` writes atomically and refuses while the editor
+  runs unless `--force`; `--include-forbidden` is the attended override for `VAULT_FORBIDDEN_ZONES`,
+  which is otherwise honoured. Idempotent: a second run finds nothing.
+- **Env:** `VAULT_ROOT`, `VAULT_SCAN_EXCLUDE`, `VAULT_FORBIDDEN_ZONES`.
+
 ### `semantic-gaps`
 - **compute x effect:** deterministic x read-only (advisory)
 - **What it does:** answers *which existing notes should link to the one I just wrote?* `ref-audit`
@@ -573,7 +595,8 @@ tags:
   Anti-rot by construction - the catalog is generated from the source-of-truth headers, never
   hand-maintained. Engines without a header are listed as the classification backlog.
 - **Contract:** `--json`, `--write` (writes the registry doc; prints to stdout otherwise).
-- **Env:** `HARNESS_ROOT` (defaults to the repo root).
+- **Env:** `HARNESS_ROOT` (defaults to the repo root), `HARNESS_SCAN` (comma-separated folders
+  under the root to scan, replacing the default list).
 
 ### `gate-liveness`
 - **compute x effect:** deterministic x read-only
@@ -877,6 +900,7 @@ ships with the repo; the harness ships schemas and examples only, never real con
 | `CLAUDE_MEMORY_DIR` | `memory-consolidate` | Path to the file-based memory store. |
 | `VAULT_INBOX_DIR` | `memory-consolidate` | Optional - enables an inbox-pressure metric. |
 | `HARNESS_ROOT` | `registry-generate` | Root to scan for metadata headers (defaults to the repo root). |
+| `HARNESS_SCAN` | `registry-generate` | Optional. Comma-separated folders under the root to scan, replacing the default list (for a consumer whose tools live elsewhere, e.g. under `.claude/`). |
 | `NEUROKEEPER_ENGINE_PATH` | the dispatcher, `doctor` | Optional. `PATH`-style list of directories holding engines that live outside this repository, so a domain-specific capability can stay in its owner's repo and still run as `neurokeeper <name>`. Only files carrying an `@capability` header register. A name that collides with a built-in is refused rather than resolved either way, and a directory on the list that does not exist is a hard error rather than a skip: continuing would report those engines as absent rather than as misconfigured. See [[how-to/extend-with-your-own-engine|Extend with your own engine]]. |
 
 ### Schema-as-code (the frontmatter engines)

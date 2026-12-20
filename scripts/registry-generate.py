@@ -43,7 +43,17 @@ def _detect_root_and_scan():
     return here, ["."]                                   # fallback: this engine's own dir
 
 
+def _scan_override(default):
+    """HARNESS_SCAN: comma-separated folders under ROOT to scan, replacing the detected list. A
+    consumer whose tools live in other folders (a vault keeping them under .claude/) can then call
+    this engine through a thin shim instead of keeping a forked copy that only differs in this list."""
+    raw = os.environ.get("HARNESS_SCAN", "")
+    dirs = [d.strip() for d in raw.split(",") if d.strip()]
+    return dirs or default
+
+
 ROOT, SCAN = _detect_root_and_scan()
+SCAN = _scan_override(SCAN)
 EXT = (".py", ".js", ".sh", ".md")
 FIELDS = ["capability","compute","effect","engine","prompt","adapters",
           "portability","forbidden","audit","status","doc"]

@@ -25,3 +25,6 @@ uv.lock
 
 # Canary build output: derived, rebuilt by the liveness suite on every run.
 scripts/fixtures/canaries/graph/out/
+
+# Windows Sandbox bootstrap runs (bootstrap/test/sandbox/start-sandbox.ps1)
+bootstrap/test/sandbox/out/

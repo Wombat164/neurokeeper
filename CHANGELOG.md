@@ -6,6 +6,36 @@ Full per-release notes: https://github.com/Wombat164/neurokeeper/releases
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-20
+
+### Added
+- **`relink`, a new engine that repairs wikilinks pointing at a renamed note** (#84). Dry run by default. A link is
+  fixed only when exactly one note matches (exact title or alias, then a normalised match on stem, title or alias);
+  `[[Old]]` becomes `[[new-stem|Old]]`, so the rendered text stays. Code, inline code and frontmatter are never
+  touched, and forbidden zones are honoured.
+- **`registry-generate` reads `HARNESS_SCAN`** (#80): a consumer names the folders to scan, so it can use the engine
+  as it is instead of forking it.
+- **Every release carries three bills of materials** (CycloneDX 1.6): an SBOM of the wheel and its locked runtime
+  dependencies, a CBOM and an AIBOM. The release workflow builds them without a write token, verifies them with
+  `tools/bom.py verify`, and attaches them to the GitHub Release. neurokeeper uses SHA-256 only as a content hash and
+  calls no AI service, so the CBOM and AIBOM state that the product has none. `python tools/bom.py check` runs in CI so
+  that stays true (#88).
+
+### Changed
+- **Faster CI** (#88): hash-locked CI requirements with pytest-xdist (`-n auto --dist loadgroup`), pip cache, a timeout on
+  every job, superseded pull-request runs cancelled, and a small matrix on pull requests (each OS on Python 3.13, the 3.9
+  floor on Linux). Pushes to `main`, tags, the merge queue and the weekly schedule run the full matrix. Job names are unchanged.
+
+### Fixed
+- **The Windows bootstrap works on a bare machine.** On a bare Windows 11 (Windows Sandbox) it installed nothing:
+  without winget it stopped with a raw error; with winget every install failed on the Microsoft Store source and the
+  script still exited 0; the Store's `python.exe` stub counted as Python; and the docs started it with `pwsh`, which a
+  bare Windows lacks. It now runs on Windows PowerShell 5.1, installs winget when it is missing, installs from the
+  winget source only, checks every install, and exits 0 only when python, git and node work (else it lists what is
+  missing with the command for each). The runbook starts Windows from a ZIP download. CI never saw this because its
+  image has every tool preinstalled: `tests/test_bootstrap_bare_windows.py` checks the script everywhere, and
+  `bootstrap/test/sandbox/start-sandbox.ps1` reruns it on a bare Windows in Windows Sandbox.
+
 ## [0.12.1] - 2026-11-29
 
 ### Fixed
