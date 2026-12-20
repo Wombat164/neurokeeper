@@ -6,7 +6,10 @@ name: ci
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
+  merge_group:
   workflow_dispatch:
   release:
     types: [published]
@@ -15,21 +18,24 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  # ---- fast: the engines (every push/PR, all 3 OS, python floor matrix) ----
+  # ---- fast: the engines. A pull request runs each OS once on the newest Python plus the floor on Linux;
+  # main, tags, the merge queue and the weekly schedule run the full matrix. Same job names in both. ----
   engine-tests:
     name: engines (${{ matrix.os }} py${{ matrix.py }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        py: ['3.9', '3.11', '3.13']
+        py: >-
+          ${{ github.event_name == 'pull_request' && fromJSON('["3.13"]') || fromJSON('["3.9", "3.11", "3.13"]') }}
         # The floor stays tested: actions/setup-python has no 3.9 build for Ubuntu 26.04 (ubuntu-latest since
         # 2026-11), so 3.9 runs on 24.04 until the floor itself is raised.
         exclude:
@@ -38,11 +44,15 @@ jobs:
           - { os: ubuntu-24.04, py: '3.9' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.py }}
-      - run: pip install -r requirements-dev.txt
-      - run: python -m pytest tests/ -q
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - run: python -m pip install -q --require-hashes -r requirements-ci.txt
+      - run: python -m pytest tests/ -q -n auto --dist loadgroup --durations=25
       # Negative control: every detector must find the defects planted in its own fixture, and
       # must NOT fire on the clean notes beside them. A checker that has never been observed to
       # fire is indistinguishable from one that cannot.
@@ -52,20 +62,29 @@ jobs:
   lint:
     name: ruff
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with: { python-version: '3.13' }
-      - run: pip install ruff
-      - run: ruff check scripts/ tests/ neurokeeper/
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - run: python -m pip install -q --require-hashes -r requirements-ci.txt
+      - run: python -m ruff check scripts/ tests/ neurokeeper/ tools/
+      # The crypto and runtime-AI inventories stay complete (SBOM/CBOM/AIBOM of every release).
+      - run: python tools/bom.py check
 
   # ---- secret scan (gitleaks DEFAULT rules; blocking). Pinned + checksum-verified ----
   secrets:
     name: gitleaks (secret scan)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, persist-credentials: false }
       - name: gitleaks (pinned version, checksum-verified)
         run: |
           set -euo pipefail
@@ -81,8 +100,11 @@ jobs:
   release-gate:
     name: release manifests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with: { python-version: '3.13' }
       - run: python scripts/check-release.py
@@ -92,12 +114,15 @@ jobs:
     name: bootstrap (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'release'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Run bootstrap test (bash)
         if: runner.os != 'Windows'
         shell: bash

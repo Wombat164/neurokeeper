@@ -32,6 +32,9 @@ ENGINES = {
     # Advisory and deliberately outside the doctor composition: it produces a candidate list for a
     # person to judge, and a suggestion engine inside a health gate would get the gate switched off.
     "semantic-gaps":      "vault-semantic-gaps.py",
+    # Repairs links ref-audit reports as broken when the note still exists under another name. A
+    # MUTATOR, so outside doctor; it only rewrites to a unique match the collection itself declared.
+    "relink":             "vault-relink.py",
     # Not part of the doctor composition either: doctor reports on vault health, this reports
     # on what a push or a paste would disclose. Different question, different failure mode.
     "egress-gate":        "egress-gate.py",
