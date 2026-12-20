@@ -84,21 +84,53 @@
   expect_names: ["BETA-2"]
 
 # ---------------------------------------------------------------------------------------------
-# WHY FOUR GATES HAVE NO CANARY, recorded so UNPROVEN does not read as neglect.
+# GIT-STATE GATES: the fault lives in a .git directory, which cannot be committed as a fixture.
 #
-# custody-audit, hooks-audit, path-audit and vendor-audit audit GIT REPOSITORY STATE: which hooks a
-# clone would receive, whether core.hooksPath resolves, whether a vendored copy matches its source.
-# A static fixture directory cannot express any of those faults, because the fault lives in a .git
-# directory that cannot itself be committed as a fixture.
-#
-# Measured rather than assumed: pointing hooks-audit at a fixture made it resolve the REPO's own
-# hooksPath and report OK, and pointing path-audit at one made it report a finding about the
-# fixture lacking the repo's bootstrap directory. Both answers were about the wrong subject.
-#
-# Giving these canaries needs a harness that can `git init` a scratch repository and plant state in
-# it, which is a different mechanism from the fixture directories used here. Until that exists they
-# stay UNPROVEN, which is the honest state and the one this engine was built to make visible.
-#
+# Measured before this mechanism existed: pointing hooks-audit at a plain fixture made it resolve the
+# REPO's own hooksPath and report OK, and path-audit reported on the fixture lacking the repo's
+# bootstrap directory. Both answers were about the wrong subject. So these canaries declare `setup`:
+# commands run in a fresh temporary copy of the fixture (or an empty directory), with git's global
+# and system config switched off, that plant the fault in real git state first (#52). A setup that
+# fails is ERROR, never DEAD: it proves nothing about the gate.
+
+- gate: hooks-audit
+  setup:
+    - ["git", "init", "-q"]
+    - ["git", "config", "core.hooksPath", "hooks-that-moved"]
+  args: ["--root", "{fixture}", "--check"]
+  expect_exit: 1
+  # A hooksPath naming a directory that is not there: git then runs NO hook at all, silently.
+  expect_names: ["hookspath-missing"]
+
+- gate: path-audit
+  setup:
+    - ["git", "init", "-q", "-b", "main"]
+    - ["git", "commit", "-q", "--allow-empty", "-m", "first"]
+    - ["git", "worktree", "add", "-q", "wt-gone"]
+    - ["{python}", "-c", "import shutil; shutil.rmtree('wt-gone')"]
+  args: ["--root", "{fixture}", "--check"]
+  expect_exit: 1
+  # A registered worktree whose directory was deleted by hand rather than with `git worktree remove`.
+  expect_names: ["wt-gone"]
+
+- gate: custody-audit
+  fixture: custody
+  setup:
+    - ["git", "init", "-q", "-b", "main"]
+    - ["git", "add", "-A"]
+    - ["git", "commit", "-q", "-m", "on the remote"]
+    - ["git", "remote", "add", "origin", "https://example.org/nowhere.git"]
+    - ["git", "update-ref", "refs/remotes/origin/main", "HEAD"]
+    - ["git", "commit", "-q", "--allow-empty", "-m", "only on this machine"]
+  args: ["--root", "{fixture}", "--check"]
+  env:
+    CUSTODY_MANIFEST: "{fixture}/custody.json"
+  expect_exit: 1
+  # A commit the remote does not have: the work exists in one place only.
+  expect_names: ["unpushed"]
+
+# vendor-audit stays UNPROVEN for now: its fault (an upstream that moved past the vendored copy)
+# needs a second repository as the upstream; the same `setup` can build one when it is written.
 # `init` is a wizard rather than a gate: it has no refusal to prove.
 # `gate-liveness` is this engine. Grading the grader needs something outside it.
 

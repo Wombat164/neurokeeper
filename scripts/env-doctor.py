@@ -99,7 +99,13 @@ def harness_dir() -> tuple[str, bool]:
 def audit() -> dict:
     missing = [row for row in MANIFEST if not probe(row[0])]
     hpath, hok = harness_dir()
+    try:
+        from _checkout import checkout_state
+        checkout = checkout_state(os.path.dirname(os.path.abspath(__file__)))
+    except ImportError:
+        checkout = None
     return {
+        "checkout": checkout,
         "python": sys.version.split()[0],
         "python_ok": sys.version_info >= (3, 9),
         "harness_path": hpath,
@@ -144,6 +150,13 @@ def render(state: dict, quiet: bool) -> None:
     if not state["harness_present"]:
         print("    fix: git clone <neurokeeper remote> " + state["harness_path"])
         print("         or set CLAUDE_HARNESS_DIR to an existing checkout")
+    if state.get("checkout"):
+        from _checkout import describe
+        print(describe(state["checkout"]))
+        if state["checkout"]["advisory"]:
+            tail = (" Engines added upstream since are missing here: pull, or switch to the default branch."
+                    if state["checkout"]["behind"] else "")
+            print("    advisory: " + "; ".join(state["checkout"]["advisory"]) + "." + tail)
     print(f"capabilities     {state['checked'] - len(miss)}/{state['checked']} present")
 
     if not miss:

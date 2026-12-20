@@ -132,6 +132,16 @@ def _resolve(engine):
     if not os.environ.get(ENGINE_PATH_VAR):
         print(f"  {ENGINE_PATH_VAR} is not set, so no external engines were searched.",
               file=sys.stderr)
+    # #81: a checkout left on an old branch lacks every engine added since; say so instead of 'never built'.
+    try:
+        sys.path.insert(0, _engines_dir())
+        from _checkout import checkout_state, describe
+        state = checkout_state(_engines_dir())
+    except ImportError:
+        state = None
+    if state and state["behind"]:
+        print(f"  {describe(state)}", file=sys.stderr)
+        print(f"  ({'; '.join(state['advisory'])}): the engine may exist there.", file=sys.stderr)
     print("", file=sys.stderr)
     _usage(2)
 
@@ -167,6 +177,29 @@ def _usage(rc=0):
     sys.exit(rc)
 
 
+def _all_engines():
+    """{name: script path} for the built-ins and every external engine on the search path."""
+    found = {name: os.path.join(_engines_dir(), fn) for name, fn in ENGINES.items()}
+    found.update({name: path for name, (path, _src) in _external_engines().items()})
+    return found
+
+
+def _search(query):
+    if not query.strip():
+        raise SystemExit('neurokeeper: --search needs the task in plain words, e.g. --search "find broken links"')
+    sys.path.insert(0, _engines_dir())
+    from _engine_info import search
+    hits = search(query, _all_engines())
+    inv = _invocation()
+    if not hits:
+        print(f"no engine matches '{query}'. List them all: {inv} --list")
+        return 1
+    for score, name, summary in hits:
+        print(f"{name:<22} {summary[:90]}")
+        print(f"{'':<22} {inv} {name} --info")
+    return 0
+
+
 def main():
     for _s in (sys.stdout, sys.stderr):            # cross-platform UTF-8 (Windows defaults cp1252)
         try:
@@ -176,10 +209,17 @@ def main():
     argv = sys.argv[1:]
     if not argv or argv[0] in ("-h", "--help", "help", "-l", "--list"):
         _usage(0)
+    if argv[0] == "--search":                 # #82: which engine fits this task? Ranked, deterministic.
+        sys.exit(_search(" ".join(argv[1:])))
     engine = argv[0]
     script, _origin = _resolve(engine)
     if not os.path.exists(script):
         raise SystemExit(f"neurokeeper: engine file missing: {script}")
+    if argv[1:] == ["--info"]:                # #82: what it is, read from its header; the engine never runs
+        sys.path.insert(0, _engines_dir())
+        from _engine_info import info, render
+        print(render(info(script, engine)))
+        sys.exit(0)
     sys.argv = [script] + argv[1:]            # the engine parses its own argv
     runpy.run_path(script, run_name="__main__")
 

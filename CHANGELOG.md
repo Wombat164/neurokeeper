@@ -6,6 +6,41 @@ Full per-release notes: https://github.com/Wombat164/neurokeeper/releases
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-20
+
+### Added
+- **`neurokeeper <engine> --info` and `neurokeeper --search "<task>"`** (#82). Every engine, external ones included,
+  describes itself from its header and docstring without running; search ranks engines for a task in plain words
+  (BM25, no model). egress-gate gained its missing `@capability` header, and the capability registry is regenerated
+  (it lacked ten engines that carry headers).
+- **gate-liveness proves git-state gates** (#52). A canary may declare `setup` commands that plant its fault in a
+  scratch repository at run time, with git's global config switched off; a failed setup is ERROR, never DEAD. New
+  canaries for hooks-audit, path-audit and custody-audit: UNPROVEN drops from 7 of 13 gates to 4.
+- **env-doctor names the branch the engines run from** (#81): `engine source: PATH on branch B, N behind U, M ahead
+  (as last fetched), working tree clean|dirty`, with advice when the checkout is not on the default branch or is
+  behind it. Offline: it never fetches. An `unknown engine` error adds the same line when the checkout is behind, as
+  the engine may exist upstream.
+- **hooks-audit notes harness hooks that swallow their own failure** (#83). For each Python script an agent
+  harness's `.claude/settings*.json` hook runs, a broad `except` that exits 0 without a word is reported as a
+  `silent-failure` note (advisory, never a finding): a guard that could not run otherwise looks like one that found
+  nothing. The advice is to keep exit 0 and print one line saying why.
+
+### Changed
+- **ref-audit counts targets outside the collection apart** (#63). URLs, `file:///` URIs, UNC and drive paths and
+  other schemes are `external_refs`, with a count per kind, instead of being dropped (or, for UNC paths, counted as
+  broken). `broken_links` keeps its meaning and gains a per-folder breakdown. Both stay informational.
+
+### Fixed
+- **`kebabify` folds diacritics instead of dropping them** (#85). `name-reconcile --mode kebab` proposed
+  `runion-quipe` for "réunion équipe"; it now proposes `reunion-equipe` (`ß` becomes `ss`, `æ` becomes `ae`, and so
+  on). Only future proposals change; renames already applied stay as they are.
+- **egress-gate passes a push with nothing new, and scans annotated tags** (#75). Pushing a tag for a commit the
+  remote already has was blocked as "nothing to scan"; it now passes and says so. An annotated tag's message and
+  tagger are scanned like a commit's. The pre-push hook no longer calls every refusal a denylist hit: the gate's own
+  reason stands above its line.
+- **custody-audit tests no longer depend on a local push** (#79). They set the remote-tracking ref directly, and the
+  test helper fails loudly when a setup git command fails, so a broken fixture never reads as an engine defect.
+
 ## [0.13.0] - 2026-12-20
 
 ### Added

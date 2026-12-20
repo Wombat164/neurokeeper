@@ -22,6 +22,7 @@ path-traversal write guard), force_utf8_stdout() (cross-platform UTF-8 stdout). 
 by every engine.
 """
 import os, re, sys
+import unicodedata
 
 import _env
 
@@ -236,11 +237,23 @@ DASH = re.compile(r"\s*(?:--|[—–])\s*")
 _SPLIT = re.compile(r"[\s_/\-–—]+")
 CODE_RE = re.compile(r"^[A-Z]{1,4}[0-9][A-Z0-9]*$")   # code-like stems: AB12 CD345 EF6 A10 Q4 (uppercase+digit, preserved verbatim)
 
+# Letters NFKD does not decompose into a base letter plus a mark; transliterated before the fold (#85).
+_TRANSLIT = str.maketrans({"ß": "ss", "ẞ": "SS", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ø": "o", "Ø": "O",
+                           "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ð": "d", "Ð": "D", "þ": "th", "Þ": "TH",
+                           "ı": "i"})
+
+
+def fold_ascii(text):
+    """Letters with diacritics to their base letter (é -> e, ß -> ss); what has no ASCII form is dropped."""
+    return unicodedata.normalize("NFKD", text.translate(_TRANSLIT)).encode("ascii", "ignore").decode("ascii")
+
+
 def kebabify(stem):
-    """Full kebab, preserving uppercase dossier-codes + all-caps acronyms (>=2)."""
+    """Full kebab, preserving uppercase dossier-codes + all-caps acronyms (>=2). Diacritics are folded, not dropped
+    (#85: 'réunion' became 'runion')."""
     toks = []
     for tok in _SPLIT.split(stem):
-        c = re.sub(r"[^A-Za-z0-9]", "", tok)
+        c = re.sub(r"[^A-Za-z0-9]", "", fold_ascii(tok))
         if c:
             toks.append(c if (CODE_RE.match(c) or (c.isupper() and len(c) >= 2)) else c.lower())
     return "-".join(toks)
