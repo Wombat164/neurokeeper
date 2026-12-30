@@ -78,6 +78,29 @@ def test_a_missing_fixture_is_an_ERROR_not_a_pass(tmp_path, monkeypatch):
     assert state == "ERROR"
 
 
+def test_a_gate_that_crashes_is_an_ERROR_with_its_reason_not_a_refusal(tmp_path, monkeypatch):
+    """A crash exits 1, like a refusal. Read as one, it hid a Windows PermissionError behind MUTE."""
+    m = _load()
+    _fake_gate(tmp_path, "crash", 'raise PermissionError("graph.json is in use")\n')
+    monkeypatch.setattr(m, "HERE", str(tmp_path))
+    for names in ([], ["gamma.md"]):
+        state, detail = m.run_canary({"gate": "crash", "expect_exit": 1, "expect_names": names}, str(tmp_path))
+        assert state == "ERROR" and "graph.json is in use" in detail
+
+
+def test_a_gate_writes_in_its_own_copy_of_the_fixture(tmp_path, monkeypatch):
+    """Two runs at once shared one output file in the fixture, so on Windows one of them could fail."""
+    m = _load()
+    (tmp_path / "fx").mkdir()
+    (tmp_path / "fx" / "in.txt").write_text("fault", encoding="utf-8")
+    _fake_gate(tmp_path, "writer", "import pathlib, sys\nd = pathlib.Path(sys.argv[1])\n"
+               "(d / 'out.json').write_text('x')\nprint((d / 'in.txt').read_text())\nsys.exit(1)\n")
+    monkeypatch.setattr(m, "HERE", str(tmp_path))
+    state, _ = m.run_canary({"gate": "writer", "fixture": "fx", "args": ["{fixture}"], "expect_exit": 1,
+                             "expect_names": ["fault"]}, str(tmp_path))
+    assert state == "LIVE" and not (tmp_path / "fx" / "out.json").exists()
+
+
 def test_no_manifest_is_NOT_CONFIGURED_not_clean(tmp_path):
     """2, not 0. 'I found no canaries' must never read as 'every gate is live'."""
     r = subprocess.run([sys.executable, ENGINE, "--manifest", str(tmp_path / "none.yaml")],
