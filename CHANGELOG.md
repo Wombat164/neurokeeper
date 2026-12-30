@@ -6,6 +6,13 @@ Full per-release notes: https://github.com/Wombat164/neurokeeper/releases
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-30
+
+### Fixed
+- **gate-liveness no longer reads a crash as a refusal.** A gate that ends in a traceback is ERROR with its last line,
+  not MUTE or LIVE. Every canary now runs on its own copy of its fixture, so two runs at once cannot replace each
+  other's output, which failed now and then on Windows.
+
 ## [0.14.0] - 2026-12-20
 
 ### Added

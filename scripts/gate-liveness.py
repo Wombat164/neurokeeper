@@ -104,8 +104,10 @@ def _isolated_git_env():
 def run_canary(c, fixture_root, timeout=180):
     """Run one gate against its planted fault. Returns (state, detail).
 
-    A canary with `setup` gets a fresh temporary copy of its fixture (or an empty directory) and its setup
-    commands run there first: a fault that lives in git state (a hooksPath that resolves nowhere, a commit only
+    Every fixture is copied to a fresh temporary directory first: a gate may write beside its input, and two runs
+    at the same time would then replace each other's files, which Windows refuses.
+
+    A canary with `setup` also works without a fixture (an empty directory), and its setup commands run there first: a fault that lives in git state (a hooksPath that resolves nowhere, a commit only
     one machine holds) cannot be committed as a fixture, so it is planted at run time (#52).
     """
     if c.get("setup"):
@@ -127,7 +129,11 @@ def run_canary(c, fixture_root, timeout=180):
     fixture = os.path.join(fixture_root, c["fixture"]) if c.get("fixture") else None
     if fixture and not os.path.isdir(fixture):
         return "ERROR", f"fixture directory missing: {fixture}"
-    return _run_gate(c, fixture, timeout)
+    if not fixture:
+        return _run_gate(c, fixture, timeout)
+    with tempfile.TemporaryDirectory(prefix="canary-") as work:
+        shutil.copytree(fixture, work, dirs_exist_ok=True)
+        return _run_gate(c, work, timeout)
 
 
 def _run_gate(c, fixture, timeout):
@@ -149,6 +155,9 @@ def _run_gate(c, fixture, timeout):
 
     want = int(c.get("expect_exit", 1))
     blob = (r.stdout or "") + (r.stderr or "")
+    if r.returncode and "Traceback (most recent call last)" in (r.stderr or ""):
+        # Python exits 1 on a crash, the same code a refusal uses. A crash proves nothing about the gate.
+        return "ERROR", f"the gate crashed: {r.stderr.strip().splitlines()[-1][:200]}"
     if r.returncode != want:
         # THE headline failure: the gate saw a planted fault and did not refuse.
         return "DEAD", (f"exit {r.returncode}, expected {want}. The gate did not refuse a fault it "
